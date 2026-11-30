@@ -5,7 +5,7 @@ Certificación Profesional en AI Agent Developer, ITBA. Entrega: 20 de diciembre
 ## 1. Nombre e integrantes
 
 - **Proyecto:** Mesa de Ayuda Agéntica para un portal de facturación (nombre de trabajo; se puede cambiar).
-- **Integrantes:** Damian Brochero *(completar o confirmar)*.
+- **Integrantes:** Damian Brochero (trabajo individual).
 
 ## 2. Problema
 
