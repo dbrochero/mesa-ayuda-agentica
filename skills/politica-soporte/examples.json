@@ -1,0 +1,6 @@
+[
+  {"ticket": "¿Cómo cambio mi contraseña?", "accion": "responder", "prioridad": "baja", "fuente": "cambio-contrasena.md"},
+  {"ticket": "Ningún usuario puede cargar facturas y nos bloquea el cierre.", "accion": "escalar", "prioridad": "alta", "fuente": "carga-facturas.md"},
+  {"ticket": "Me sale un error.", "accion": "pedir_datos", "prioridad": "media", "fuente": null},
+  {"ticket": "¿Me hacen un descuento?", "accion": "derivar", "prioridad": "baja", "fuente": "planes-precios.md"}
+]

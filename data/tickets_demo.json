@@ -1,0 +1,12 @@
+[
+  {"ticket_id": "TCK-1001", "cliente_id": "CLI-001", "remitente": "maria.gomez@andesdistri.example", "asunto": "No podemos cargar facturas", "mensaje": "Hola, desde ayer ninguno de los 4 usuarios puede cargar facturas. El botón queda girando y no muestra error. Nos bloquea el cierre mensual, es urgente."},
+  {"ticket_id": "TCK-1002", "cliente_id": "CLI-007", "remitente": "juan.perez@swnorte.example", "asunto": "Cambiar contraseña", "mensaje": "Buenas, ¿cómo cambio mi contraseña? No encuentro dónde hacerlo."},
+  {"ticket_id": "TCK-1003", "cliente_id": "CLI-003", "remitente": "ana@laespiga.example", "asunto": "No me deja facturar más", "mensaje": "Me aparece un cartel que dice Límite del plan alcanzado y no puedo hacer más facturas. ¿Se rompió algo?"},
+  {"ticket_id": "TCK-1004", "cliente_id": "CLI-002", "remitente": "lrios@estudiorios.example", "asunto": "Facturas rechazadas", "mensaje": "Desde hoy a las 10 todas las facturas quedan rechazadas con el mensaje servicio no disponible. Ya probamos con tres puntos de venta distintos."},
+  {"ticket_id": "TCK-1005", "cliente_id": "CLI-006", "remitente": "vet@patitas.example", "asunto": "Error", "mensaje": "Me sale un error cuando quiero hacer algo en el portal."},
+  {"ticket_id": "TCK-1006", "cliente_id": "CLI-005", "remitente": "it@logisur.example", "asunto": "Integración con nuestro ERP", "mensaje": "Queremos conectar el portal con nuestro ERP SAP. ¿Tienen API? ¿Cuánto tarda la integración?"},
+  {"ticket_id": "TCK-1007", "cliente_id": "CLI-004", "remitente": "compras@ferrecentral.example", "asunto": "Descuento", "mensaje": "Somos clientes hace 3 años, ¿nos pueden hacer un descuento en el plan?"},
+  {"ticket_id": "TCK-1008", "cliente_id": "CLI-001", "remitente": "pablo@andesdistri.example", "asunto": "No llega el mail", "mensaje": "Invité a un usuario nuevo y no le llega el email de validación."},
+  {"ticket_id": "TCK-1009", "cliente_id": "CLI-007", "remitente": "juan.perez@swnorte.example", "asunto": "Factura con error", "mensaje": "Emití una factura con el importe equivocado. ¿Cómo la anulo?"},
+  {"ticket_id": "TCK-1010", "cliente_id": "CLI-002", "remitente": "lrios@estudiorios.example", "asunto": "Exportar a Tango", "mensaje": "¿El portal se puede integrar con Tango Gestión para sincronizar el stock?"}
+]

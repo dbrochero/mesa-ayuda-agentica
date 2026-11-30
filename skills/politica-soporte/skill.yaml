@@ -1,0 +1,18 @@
+name: politica-soporte
+version: 1.0.0
+description: Atender tickets de soporte del portal de facturación, priorizar incidentes y decidir cuándo responder, pedir datos, escalar o derivar.
+activation_hints:
+  - ticket de soporte
+  - no puedo facturar
+  - error del portal
+instructions_file: instructions.md
+examples_file: examples.json
+resources:
+  - resources/prioridades.md
+  - resources/plantillas.md
+allowed_tools:
+  - buscar_kb
+  - consultar_cliente
+  - clasificar_prioridad
+  - buscar_issues
+output_schema: PropuestaAccion

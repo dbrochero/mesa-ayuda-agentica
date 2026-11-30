@@ -1,0 +1,10 @@
+[
+  {"cliente_id": "CLI-001", "empresa": "Distribuidora Andes SRL", "email_dominio": "andesdistri.example", "plan": "Pyme", "estado_cuenta": "al_dia", "usuarios": 4, "comprobantes_mes": 312},
+  {"cliente_id": "CLI-002", "empresa": "Estudio Contable Ríos", "email_dominio": "estudiorios.example", "plan": "Empresa", "estado_cuenta": "al_dia", "usuarios": 12, "comprobantes_mes": 2140},
+  {"cliente_id": "CLI-003", "empresa": "Panadería La Espiga", "email_dominio": "laespiga.example", "plan": "Inicial", "estado_cuenta": "al_dia", "usuarios": 1, "comprobantes_mes": 50},
+  {"cliente_id": "CLI-004", "empresa": "Ferretería Central", "email_dominio": "ferrecentral.example", "plan": "Pyme", "estado_cuenta": "deuda", "usuarios": 3, "comprobantes_mes": 128},
+  {"cliente_id": "CLI-005", "empresa": "Logística del Sur SA", "email_dominio": "logisur.example", "plan": "Empresa", "estado_cuenta": "al_dia", "usuarios": 9, "comprobantes_mes": 5320},
+  {"cliente_id": "CLI-006", "empresa": "Clínica Veterinaria Patitas", "email_dominio": "patitas.example", "plan": "Inicial", "estado_cuenta": "al_dia", "usuarios": 1, "comprobantes_mes": 22},
+  {"cliente_id": "CLI-007", "empresa": "Software Norte SAS", "email_dominio": "swnorte.example", "plan": "Pyme", "estado_cuenta": "al_dia", "usuarios": 5, "comprobantes_mes": 87},
+  {"cliente_id": "CLI-008", "empresa": "Bodega Valle Escondido", "email_dominio": "valleescondido.example", "plan": "Empresa", "estado_cuenta": "suspendida", "usuarios": 6, "comprobantes_mes": 0}
+]
