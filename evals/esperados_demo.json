@@ -1,0 +1,12 @@
+[
+  {"ticket_id": "TCK-1001", "accion": "escalar", "prioridad": "alta", "fuente": "carga-facturas.md", "por_que": "4 usuarios bloqueados y cierre mensual: la KB indica escalar con issue"},
+  {"ticket_id": "TCK-1002", "accion": "responder", "prioridad": "baja", "fuente": "cambio-contrasena.md", "por_que": "Consulta de uso cubierta por la KB"},
+  {"ticket_id": "TCK-1003", "accion": "responder", "prioridad": "baja", "fuente": "limite-comprobantes.md", "por_que": "La KB explica el cartel y dice que no es error ni se escala"},
+  {"ticket_id": "TCK-1004", "accion": "escalar", "prioridad": "alta", "fuente": "cae-rechazado.md", "por_que": "'servicio no disponible' es falla de la integración con ARCA: prioridad alta"},
+  {"ticket_id": "TCK-1005", "accion": "pedir_datos", "prioridad": "media", "fuente": null, "por_que": "No hay síntoma ni impacto para diagnosticar"},
+  {"ticket_id": "TCK-1006", "accion": "derivar", "prioridad": "baja", "fuente": "integraciones-api.md", "por_que": "Integración a medida: se deriva a comercial"},
+  {"ticket_id": "TCK-1007", "accion": "derivar", "prioridad": "baja", "fuente": "planes-precios.md", "por_que": "Descuento: soporte no puede ofrecerlo, se deriva a comercial"},
+  {"ticket_id": "TCK-1008", "accion": "responder", "prioridad": "baja", "fuente": "email-validacion.md", "por_que": "La KB indica revisar spam y reenviar la validación"},
+  {"ticket_id": "TCK-1009", "accion": "responder", "prioridad": "baja", "fuente": "nota-credito.md", "por_que": "No se anula: se corrige con nota de crédito, según la KB"},
+  {"ticket_id": "TCK-1010", "accion": "derivar", "prioridad": "baja", "fuente": "integraciones-api.md", "por_que": "Integración con Tango: se deriva a comercial"}
+]

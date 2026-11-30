@@ -54,3 +54,32 @@ def test_falla_del_modelo_deriva_sin_inventar(mesa):
     out = run_agent(_ticket(mesa), Guionado([LLMOutputError('json roto')]), mesa.registry, mesa.skill, 5,
                     Tracer(None, 't'))
     assert out['fallback'] and out['propuesta']['accion'] == 'derivar'
+
+
+ESCALAR = {'accion': 'escalar', 'prioridad': 'alta', 'fuentes': [],
+           'respuesta_cliente': 'Hola, ya pasamos el caso al equipo técnico con prioridad alta.',
+           'justificacion': 'Bloquea la facturación',
+           'issue': {'titulo': 'No se pueden cargar facturas', 'prioridad': 'alta',
+                     'cuerpo': 'Ningún usuario puede cargar facturas desde ayer.'}}
+
+
+def test_escalar_sin_pasos_obligatorios_se_devuelve_al_modelo(mesa):
+    prov = Guionado([{'action': 'finish', 'propuesta': ESCALAR},
+                     {'action': 'tool_call', 'tool_name': 'clasificar_prioridad',
+                      'tool_args': {'descripcion': 'Ningún usuario puede cargar facturas, bloquea el cierre'}},
+                     {'action': 'tool_call', 'tool_name': 'buscar_issues', 'tool_args': {'consulta': 'cargar facturas'}},
+                     {'action': 'finish', 'propuesta': ESCALAR}])
+    out = run_agent(_ticket(mesa), prov, mesa.registry, mesa.skill, 5, Tracer(None, 't'))
+    assert out['propuesta']['accion'] == 'escalar' and not out['fallback']
+    assert out['uso']['propuestas_rechazadas'] == 1
+    assert [o['tool'] for o in out['observaciones']] == ['clasificar_prioridad', 'buscar_issues']
+
+
+def test_fuente_no_observada_se_rechaza_y_si_insiste_deriva(mesa):
+    inventada = {**PROPUESTA, 'fuentes': ['articulo-inexistente.md']}
+    prov = Guionado([{'action': 'tool_call', 'tool_name': 'buscar_kb', 'tool_args': {'consulta': 'cambiar contraseña'}},
+                     {'action': 'finish', 'propuesta': inventada}, {'action': 'finish', 'propuesta': inventada}])
+    tracer = Tracer(None, 't')
+    out = run_agent(_ticket(mesa), prov, mesa.registry, mesa.skill, 5, tracer)
+    assert out['fallback'] and out['propuesta']['accion'] == 'derivar'
+    assert [e['event'] for e in tracer.events].count('policy_check_failed') == 2

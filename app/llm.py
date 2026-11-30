@@ -8,7 +8,7 @@ Como en el laboratorio de la clase 12, no se usa function calling nativo: el mod
 `AgentDecision` en JSON y la aplicación decide si la tool está permitida y la ejecuta.
 """
 from __future__ import annotations
-import json
+import logging
 import time
 from dataclasses import dataclass, field
 from typing import Protocol
@@ -16,6 +16,7 @@ import httpx
 from pydantic import ValidationError
 from .contracts import AgentDecision
 
+log = logging.getLogger(__name__)
 
 @dataclass
 class LLMResult:
@@ -73,17 +74,28 @@ class GeminiProvider(_JsonLLM):
     name: str = 'gemini'
     _client: object = field(default=None, repr=False)
 
+    reintentos_red: int = 3  # para 429 (cuota) y 5xx: espera exponencial 2s, 4s, 8s
+
     def _call(self, system: str, user: str) -> tuple[str, int, int]:
         from google import genai
-        from google.genai import types
+        from google.genai import errors, types
         if self._client is None:
             self._client = genai.Client(api_key=self.api_key)
-        resp = self._client.models.generate_content(
-            model=self.model, contents=user,
-            config=types.GenerateContentConfig(system_instruction=system, temperature=0.1,
-                                               response_mime_type='application/json'))
+        config = types.GenerateContentConfig(system_instruction=system, temperature=0.1,
+                                             response_mime_type='application/json')
+        for intento in range(self.reintentos_red + 1):
+            try:
+                resp = self._client.models.generate_content(model=self.model, contents=user, config=config)
+                break
+            except errors.APIError as exc:
+                transitorio = exc.code == 429 or (exc.code or 0) >= 500
+                if not transitorio or intento == self.reintentos_red:
+                    raise
+                log.warning('Gemini respondió %s; reintento en %ss', exc.code, 2 ** (intento + 1))
+                time.sleep(2 ** (intento + 1))
         uso = resp.usage_metadata
-        return resp.text or '', getattr(uso, 'prompt_token_count', 0) or 0, getattr(uso, 'candidates_token_count', 0) or 0
+        return (resp.text or '', getattr(uso, 'prompt_token_count', 0) or 0,
+                getattr(uso, 'candidates_token_count', 0) or 0)
 
 
 @dataclass
@@ -102,12 +114,19 @@ class OllamaProvider(_JsonLLM):
         return data['message']['content'], data.get('prompt_eval_count', 0), data.get('eval_count', 0)
 
 
-def get_provider(settings) -> DecisionProvider:
+def get_provider(settings, estricto: bool = False) -> DecisionProvider:
+    """Devuelve el proveedor configurado en LLM_PROVIDER.
+
+    Sin GEMINI_API_KEY, `gemini` cae a la política por reglas para que el proyecto corra sin credenciales.
+    Con `estricto=True` (evaluación) la falta de clave es un error: no se compara reglas contra reglas.
+    """
     if settings.llm_provider == 'gemini':
-        if not settings.gemini_api_key:
-            raise RuntimeError('LLM_PROVIDER=gemini requiere GEMINI_API_KEY en .env')
-        return GeminiProvider(api_key=settings.gemini_api_key, model=settings.gemini_model)
-    if settings.llm_provider == 'ollama':
+        if settings.gemini_api_key:
+            return GeminiProvider(api_key=settings.gemini_api_key, model=settings.gemini_model)
+        if estricto:
+            raise RuntimeError('LLM_PROVIDER=gemini requiere GEMINI_API_KEY en el entorno o en .env')
+        log.warning('LLM_PROVIDER=gemini sin GEMINI_API_KEY: se usa la política por reglas')
+    elif settings.llm_provider == 'ollama':
         return OllamaProvider(model=settings.ollama_model, base_url=settings.ollama_base_url)
     from .policy import ReglasProvider
     return ReglasProvider()

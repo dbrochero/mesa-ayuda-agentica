@@ -6,8 +6,8 @@ Agente de soporte de primer nivel para un portal de facturación electrónica. A
 responder con la base de conocimiento, pedir datos, escalar un incidente a GitHub Issues o derivar a una
 persona. Ninguna acción se ejecuta sin la aprobación de un humano.
 
-> Estado: **semana 1 de 3**. El recorrido principal funciona en consola con el modo `reglas`.
-> Faltan la conexión con Gemini, la API, la interfaz, Docker y la evaluación.
+> Estado: **semana 1 de 3**. El recorrido principal funciona en consola con Gemini o con el modo `reglas`.
+> Faltan la API, la interfaz, Docker y la evaluación completa (40 tickets).
 > La propuesta completa está en [`docs/propuesta.md`](docs/propuesta.md).
 
 ## Ejecutar
@@ -24,6 +24,34 @@ python -m scripts.demo_consola TCK-1001   # recorrido completo: ticket → agent
 python -m pytest -q
 ```
 
+### Con Gemini
+
+Completar `GEMINI_API_KEY` y `LLM_PROVIDER=gemini` en `.env` (o exportarlas en el entorno). Sin clave, el
+proyecto usa la política por reglas: los tests y la demo corren sin credenciales.
+
+```bash
+python -m evals.comparar_proveedores reglas gemini   # compara ambos sobre los 10 tickets de demo
+```
+
+## Evaluación preliminar (tickets de demo)
+
+Los 10 tickets de `data/tickets_demo.json` tienen la acción, prioridad y fuente esperadas en
+`evals/esperados_demo.json`. Resultado del 2026-11-30 con `gemini-3.1-flash-lite`:
+
+| Proveedor | Acción | Prioridad | Fuente citada | Fallbacks | Propuestas rechazadas por la política | Tokens/ticket | Latencia LLM/ticket |
+|---|---|---|---|---|---|---|---|
+| reglas | 8/10 | 8/10 | 7/10 | 0 | 0 | 0 | 0 ms |
+| gemini | 10/10 | 10/10 | 7/10 | 0 | 4 | ~7.300 | ~9 s |
+
+- Las reglas fallan en TCK-1003 ("Límite del plan alcanzado") y TCK-1009 (anular una factura): piden datos
+  en vez de responder con la KB. Gemini acierta ambos.
+- Gemini no cita la KB al derivar consultas comerciales (TCK-1006, 1007 y 1010); la acción igual es correcta.
+- **Verificación de la política en código** (`app/agent.py`, `verificar_politica`): en las primeras corridas
+  Gemini escalaba sin clasificar la prioridad ni buscar issues duplicados. Ahora una propuesta que salta un
+  paso obligatorio o cita una fuente que no salió de `buscar_kb` se devuelve al modelo con el motivo; si
+  insiste, se deriva a una persona. En esta corrida corrigió 4 propuestas así.
+- Gemini en el plan gratuito devuelve 429 por cuota: el cliente reintenta con espera exponencial.
+
 ## Estructura
 
 | Carpeta | Contenido |
@@ -37,4 +65,5 @@ python -m pytest -q
 | `app/memory/` | Memoria persistente en SQLite: clientes, tickets e historial |
 | `skills/politica-soporte/` | Skill: procedimiento, prioridades, tono, plantillas y ejemplos |
 | `data/` | Base de conocimiento, clientes y tickets ficticios |
+| `evals/` | Etiquetas esperadas y comparación de proveedores |
 | `tests/` | Tests de tools, RAG, contratos, loop del agente y recorrido completo |
