@@ -2,7 +2,7 @@
 from __future__ import annotations
 import sqlite3
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
@@ -11,6 +11,7 @@ from .contracts import RevisionHumana
 from .graph import build_graph
 from .llm import DecisionProvider, get_provider
 from .memory.store import Store
+from .observability import Observabilidad
 from .rag.embeddings import get_embedder
 from .rag.retriever import Retriever
 from .skills import load_skill
@@ -26,6 +27,7 @@ class MesaAyuda:
     github: GitHubIssues
     provider: DecisionProvider
     persistente: bool = True
+    obs: Observabilidad = field(default_factory=Observabilidad)
 
     def __post_init__(self):
         self.skill = load_skill('politica-soporte')
@@ -46,7 +48,8 @@ class MesaAyuda:
         if reindexar or not retriever.client.collection_exists('kb_soporte'):
             retriever.indexar(settings.data_dir / 'kb')
         github = GitHubIssues(settings.github_token, settings.github_repo, settings.db_path.parent / 'issues_mock.json')
-        return cls(settings, store, retriever, github, provider or get_provider(settings))
+        return cls(settings, store, retriever, github, provider or get_provider(settings),
+                   obs=Observabilidad.desde_settings(settings))
 
     def _config(self, run_id: str) -> dict:
         return {'configurable': {'thread_id': run_id}}
@@ -54,14 +57,20 @@ class MesaAyuda:
     def procesar(self, ticket_id: str) -> dict:
         """Corre el agente hasta la revisión humana y devuelve la propuesta pendiente."""
         run_id = f'{ticket_id}-{uuid.uuid4().hex[:8]}'
-        self.graph.invoke({'run_id': run_id, 'ticket_id': ticket_id}, self._config(run_id))
+        try:
+            self.graph.invoke({'run_id': run_id, 'ticket_id': ticket_id}, self._config(run_id))
+        finally:
+            self.obs.flush()
         return self.estado(run_id)
 
     def revisar(self, run_id: str, revision: RevisionHumana | dict) -> dict:
         rev = RevisionHumana.model_validate(revision)
         if not self.estado(run_id)['pendiente_revision']:
             raise ValueError(f'La ejecución {run_id} no está esperando revisión')
-        self.graph.invoke(Command(resume=rev.model_dump()), self._config(run_id))
+        try:
+            self.graph.invoke(Command(resume=rev.model_dump()), self._config(run_id))
+        finally:
+            self.obs.flush()
         return self.estado(run_id)
 
     def estado(self, run_id: str) -> dict:

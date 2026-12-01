@@ -33,6 +33,15 @@ proyecto usa la política por reglas: los tests y la demo corren sin credenciale
 python -m evals.comparar_proveedores reglas gemini   # compara ambos sobre los 10 tickets de demo
 ```
 
+### Monitoreo con Langfuse (opcional)
+
+Con `LANGFUSE_PUBLIC_KEY` y `LANGFUSE_SECRET_KEY` en `.env` (proyecto gratuito en cloud.langfuse.com), cada
+ticket queda como una traza: la observación `agente` con cada `decision` del modelo (prompt, JSON, tokens,
+latencia), cada tool con sus argumentos y resultado, los rechazos de la `politica`, la `revision_humana`
+con un score (aprobar 1, editar 0,5, rechazar 0) y la `ejecutar`. La sesión es el cliente, así se ve el
+historial de cada uno, y el tag es el proveedor (`reglas`, `gemini`, `ollama`) para compararlos. Sin claves
+no se envía nada y la evaluación sigue usando las trazas JSONL de `var/traces`.
+
 ## Evaluación preliminar (tickets de demo)
 
 Los 10 tickets de `data/tickets_demo.json` tienen la acción, prioridad y fuente esperadas en
@@ -61,6 +70,7 @@ Los 10 tickets de `data/tickets_demo.json` tienen la acción, prioridad y fuente
 |---|---|
 | `app/graph.py` | Grafo LangGraph: contexto → agente → revisión humana (`interrupt`) → ejecución |
 | `app/agent.py` | Loop decidir → tool → observar, con límite de pasos y derivación si el modelo falla |
+| `app/tracing.py`, `app/observability.py` | Trazas JSONL locales y, opcional, Langfuse |
 | `app/llm.py`, `app/policy.py` | Proveedores de decisión: Gemini, Ollama y política por reglas |
 | `app/contracts.py` | Contratos Pydantic de decisiones, propuestas, revisión y argumentos de tools |
 | `app/tools/` | Registry con allowlist y validación, tools de soporte y cliente de GitHub Issues |

@@ -36,7 +36,8 @@ def build_graph(svc, checkpointer):
         return {'ticket': ticket}
 
     def agente(state: EstadoTicket) -> dict:
-        out = run_agent(state['ticket'], svc.provider, svc.registry, svc.skill, svc.settings.max_steps, tracer(state))
+        out = run_agent(state['ticket'], svc.provider, svc.registry, svc.skill, svc.settings.max_steps, tracer(state),
+                        svc.obs)
         return out
 
     def revision(state: EstadoTicket) -> dict:
@@ -46,6 +47,9 @@ def build_graph(svc, checkpointer):
                                     'propuesta': state['propuesta'], 'opciones': ['aprobar', 'editar', 'rechazar']})
         decision = RevisionHumana.model_validate(respuesta)
         tracer(state).emit('human_review', decision=decision.decision, revisor=decision.revisor)
+        with svc.obs.observar('revision_humana', state['run_id'], input=state['propuesta'],
+                              output=decision.model_dump(exclude_none=True)):
+            svc.obs.puntuar_revision(state['run_id'], decision.decision, decision.comentario)
         return {'revision': decision.model_dump()}
 
     def ejecutar(state: EstadoTicket) -> dict:
@@ -76,6 +80,8 @@ def build_graph(svc, checkpointer):
             issue_url=(resultado['issue'] or {}).get('url'),
             detalle={'run_id': state['run_id'], 'justificacion': propuesta.justificacion, 'comentario': rev.comentario})
         t.emit('run_finished', **resultado)
+        with svc.obs.observar('ejecutar', state['run_id'], input={'accion': propuesta.accion}, output=resultado):
+            pass
         return {'resultado': resultado}
 
     g = StateGraph(EstadoTicket)
