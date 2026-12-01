@@ -50,6 +50,9 @@ Los 10 tickets de `data/tickets_demo.json` tienen la acción, prioridad y fuente
   Gemini escalaba sin clasificar la prioridad ni buscar issues duplicados. Ahora una propuesta que salta un
   paso obligatorio o cita una fuente que no salió de `buscar_kb` se devuelve al modelo con el motivo; si
   insiste, se deriva a una persona. En esta corrida corrigió 4 propuestas así.
+- Con un modelo local (`LLM_PROVIDER=ollama`, `qwen3:8b` en un Mac M1 de 16 GB) el agente acierta 6/10
+  acciones, con 3 derivaciones automáticas: cita artículos sin haberlos buscado y la verificación de la
+  política las rechaza. Tarda ~166 s de modelo por ticket. Sirve para desarrollar sin cuota, no para evaluar.
 - Gemini en el plan gratuito devuelve 429 por cuota: el cliente reintenta con espera exponencial.
 
 ## Estructura

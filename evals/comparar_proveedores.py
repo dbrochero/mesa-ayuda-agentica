@@ -63,16 +63,17 @@ def main(proveedores: list[str]) -> None:
     with tempfile.TemporaryDirectory() as tmp:
         for nombre in proveedores:
             filas = evaluar(nombre, esperados, Path(tmp))
-            resultados[nombre] = {'resumen': resumen(filas), 'detalle': filas}
+            modelo = {'gemini': settings.gemini_model, 'ollama': settings.ollama_model}.get(nombre, 'reglas')
+            resultados[nombre] = {'modelo': modelo, 'resumen': resumen(filas), 'detalle': filas}
     print('\n| Proveedor | Acción | Prioridad | Fuente | Fallbacks | Rechazos de política | Tokens/ticket | Latencia LLM/ticket |')
     print('|---|---|---|---|---|---|---|---|')
     for nombre, r in resultados.items():
         s = r['resumen']
-        print(f"| {nombre} | {s['accion']}/{s['tickets']} | {s['prioridad']}/{s['tickets']} | {s['fuente']}/{s['tickets']} "
+        print(f"| {nombre} ({r['modelo']}) | {s['accion']}/{s['tickets']} | {s['prioridad']}/{s['tickets']} | {s['fuente']}/{s['tickets']} "
               f"| {s['fallbacks']} | {s['rechazos_politica']} | {s['tokens_promedio']} | {s['latencia_ms_promedio']} ms |")
     salida = ROOT / 'var' / 'evals' / f"{datetime.now():%Y%m%d-%H%M%S}.json"
     salida.parent.mkdir(parents=True, exist_ok=True)
-    salida.write_text(json.dumps({'modelo_gemini': settings.gemini_model, **resultados}, ensure_ascii=False, indent=2),
+    salida.write_text(json.dumps(resultados, ensure_ascii=False, indent=2),
                       encoding='utf-8')
     print(f'\nDetalle: {salida.relative_to(ROOT)}')
 
