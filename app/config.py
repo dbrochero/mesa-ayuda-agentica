@@ -20,6 +20,10 @@ class Settings:
     gemini_embedding_model: str = os.getenv('GEMINI_EMBEDDING_MODEL', 'gemini-embedding-001')
     github_token: str = os.getenv('GITHUB_TOKEN', '')
     github_repo: str = os.getenv('GITHUB_REPO', '')  # owner/repo donde se crean los issues
+    langfuse_public_key: str = os.getenv('LANGFUSE_PUBLIC_KEY', '')
+    langfuse_secret_key: str = os.getenv('LANGFUSE_SECRET_KEY', '')
+    langfuse_host: str = os.getenv('LANGFUSE_HOST', 'https://cloud.langfuse.com')
+    langfuse_environment: str = os.getenv('LANGFUSE_ENVIRONMENT', 'desarrollo')
     data_dir: Path = Path(os.getenv('DATA_DIR', ROOT / 'data'))
     db_path: Path = Path(os.getenv('DB_PATH', ROOT / 'var' / 'mesa_ayuda.db'))
     checkpoints_path: Path = Path(os.getenv('CHECKPOINTS_PATH', ROOT / 'var' / 'checkpoints.db'))

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from .contracts import AgentDecision, PropuestaAccion
 from .llm import DecisionProvider
+from .observability import NULA, Observabilidad
 from .skills import Skill
 from .tools.registry import ToolRegistry
 from .tracing import Tracer
@@ -24,16 +25,44 @@ def build_system_prompt(skill: Skill, registry: ToolRegistry) -> str:
                         FORMATO.format(schema=json.dumps(AgentDecision.model_json_schema(), ensure_ascii=False))])
 
 
-def build_user_prompt(ticket: dict, observaciones: list[dict], pasos_restantes: int) -> str:
+def build_user_prompt(ticket: dict, observaciones: list[dict], pasos_restantes: int,
+                      avisos: list[str] | None = None) -> str:
     partes = [f"TICKET {ticket['ticket_id']} (cliente {ticket['cliente_id']}, de {ticket['remitente']})\n"
               f"Asunto: {ticket['asunto']}\nMensaje: {ticket['mensaje']}"]
     if observaciones:
         partes.append('OBSERVACIONES HASTA AHORA:\n' + '\n'.join(
             json.dumps({'tool': o['tool'], 'args': o['args'], 'resultado': o['resultado']}, ensure_ascii=False)
             for o in observaciones))
+    if avisos:
+        partes.append('TU PROPUESTA ANTERIOR NO CUMPLIÓ LA POLÍTICA. Corregí esto antes de terminar:\n'
+                      + '\n'.join(f'- {a}' for a in avisos))
     partes.append(f'Pasos de tool restantes: {pasos_restantes}. '
                   + ('Ya no quedan pasos: terminá con una propuesta.' if pasos_restantes == 0 else ''))
     return '\n\n'.join(partes)
+
+
+def _llamadas_ok(observaciones: list[dict], tool: str) -> list[dict]:
+    return [o['resultado']['output'] for o in observaciones if o['tool'] == tool and o['resultado'].get('ok')]
+
+
+def verificar_politica(propuesta: PropuestaAccion, observaciones: list[dict]) -> list[str]:
+    """Pasos obligatorios de la skill que el sistema verifica en código, no solo en el prompt.
+
+    Un LLM puede saltarse pasos (en las primeras pruebas Gemini escalaba sin buscar issues duplicados
+    ni clasificar la prioridad). La propuesta se devuelve al modelo con el motivo, en vez de aceptarla.
+    """
+    faltan = []
+    if propuesta.accion == 'escalar':
+        if not _llamadas_ok(observaciones, 'clasificar_prioridad'):
+            faltan.append('Para escalar, calculá la prioridad con clasificar_prioridad (no la inventes).')
+        if not _llamadas_ok(observaciones, 'buscar_issues'):
+            faltan.append('Antes de proponer un issue, buscá duplicados con buscar_issues.')
+    if propuesta.fuentes:
+        vistas = {r['fuente'] for out in _llamadas_ok(observaciones, 'buscar_kb') for r in out.get('resultados', [])}
+        inventadas = [f for f in propuesta.fuentes if f not in vistas]
+        if inventadas:
+            faltan.append(f'Citaste fuentes que no salieron de buscar_kb: {inventadas}. Citá solo artículos observados.')
+    return faltan
 
 
 def propuesta_de_respaldo(motivo: str) -> PropuestaAccion:
@@ -45,18 +74,36 @@ def propuesta_de_respaldo(motivo: str) -> PropuestaAccion:
 
 
 def run_agent(ticket: dict, provider: DecisionProvider, registry: ToolRegistry, skill: Skill,
-              max_steps: int, tracer: Tracer) -> dict:
+              max_steps: int, tracer: Tracer, obs: Observabilidad = NULA) -> dict:
+    with obs.atributos_traza(tracer.run_id, ticket, provider.name), \
+            obs.observar('agente', tracer.run_id, tipo='agent', input=ticket,
+                         metadata={'proveedor': provider.name, 'skill': skill.name}) as raiz:
+        out = _loop(ticket, provider, registry, skill, max_steps, tracer, obs)
+        raiz.update(output=out['propuesta'], metadata={'uso': out['uso'], 'fallback': out['fallback']},
+                    level='WARNING' if out['fallback'] else 'DEFAULT')
+        return out
+
+
+def _loop(ticket: dict, provider: DecisionProvider, registry: ToolRegistry, skill: Skill,
+          max_steps: int, tracer: Tracer, obs: Observabilidad) -> dict:
     system = build_system_prompt(skill, registry)
     observaciones: list[dict] = []
-    uso = {'input_tokens': 0, 'output_tokens': 0, 'llm_calls': 0, 'llm_latency_ms': 0}
+    uso = {'input_tokens': 0, 'output_tokens': 0, 'llm_calls': 0, 'llm_latency_ms': 0, 'propuestas_rechazadas': 0}
     tracer.emit('agent_started', ticket_id=ticket['ticket_id'], provider=provider.name)
 
-    # Un paso de tool por iteración; +1 para la decisión final.
-    for paso in range(max_steps + 1):
+    avisos: list[str] = []
+    # Un paso de tool por iteración, +1 para la decisión final y +2 para corregir propuestas rechazadas.
+    for paso in range(max_steps + 3):
         restantes = max_steps - len(observaciones)
         state = {'ticket': ticket, 'observaciones': observaciones}
+        prompt = build_user_prompt(ticket, observaciones, restantes, avisos)
         try:
-            res = provider.decide(system, build_user_prompt(ticket, observaciones, restantes), state)
+            with obs.observar('decision', tipo='generation', input=prompt,
+                              model=getattr(provider, 'model', provider.name), metadata={'paso': paso}) as gen:
+                res = provider.decide(system, prompt, state)
+                gen.update(output=res.decision.model_dump(exclude_none=True),
+                           usage_details={'input': res.input_tokens, 'output': res.output_tokens},
+                           metadata={'paso': paso, 'intentos': res.intentos})
         except Exception as exc:  # incluye LLMOutputError y fallas de red
             tracer.emit('llm_error', paso=paso, error=str(exc)[:500])
             return _fin(propuesta_de_respaldo(f'error del modelo ({type(exc).__name__})'), observaciones, uso,
@@ -70,7 +117,19 @@ def run_agent(ticket: dict, provider: DecisionProvider, registry: ToolRegistry, 
                     explanation=d.explanation, intentos=res.intentos)
 
         if d.action == 'finish':
-            return _fin(d.propuesta, observaciones, uso, tracer)
+            faltan = verificar_politica(d.propuesta, observaciones)
+            if not faltan:
+                return _fin(d.propuesta, observaciones, uso, tracer)
+            tracer.emit('policy_check_failed', paso=paso, accion=d.propuesta.accion, motivos=faltan)
+            with obs.observar('politica', tipo='guardrail', input=d.propuesta.model_dump(exclude_none=True)) as g:
+                g.update(output={'rechazada': True, 'motivos': faltan}, level='WARNING')
+            uso['propuestas_rechazadas'] += 1
+            if restantes <= 0 or faltan == avisos:
+                return _fin(propuesta_de_respaldo('la propuesta no cumple la política: ' + ' '.join(faltan)),
+                            observaciones, uso, tracer, fallback=True)
+            avisos = faltan
+            continue
+        avisos = []
         if restantes <= 0:
             tracer.emit('max_steps_reached', pasos=len(observaciones))
             return _fin(propuesta_de_respaldo('se alcanzó el máximo de pasos'), observaciones, uso, tracer,
@@ -78,7 +137,9 @@ def run_agent(ticket: dict, provider: DecisionProvider, registry: ToolRegistry, 
         if any(o['tool'] == d.tool_name and o['args'] == d.tool_args for o in observaciones):
             resultado = {'ok': False, 'error': 'Llamada repetida con los mismos argumentos: usá lo ya observado'}
         else:
-            resultado = registry.execute(d.tool_name, d.tool_args, skill.allowed_tools)
+            with obs.observar(d.tool_name or 'tool', tipo='tool', input=d.tool_args) as herramienta:
+                resultado = registry.execute(d.tool_name, d.tool_args, skill.allowed_tools)
+                herramienta.update(output=resultado, level='DEFAULT' if resultado['ok'] else 'ERROR')
         tracer.emit('tool_result', paso=paso, tool=d.tool_name, ok=resultado['ok'],
                     error=resultado.get('error'), latency_ms=resultado.get('latency_ms'))
         observaciones.append({'tool': d.tool_name, 'args': d.tool_args, 'resultado': resultado})
