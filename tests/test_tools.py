@@ -62,3 +62,38 @@ def test_github_real_informa_errores_de_la_api(monkeypatch):
     monkeypatch.setattr(httpx, 'request', lambda *a, **k: httpx.Response(401, text='Bad credentials'))
     with pytest.raises(GitHubError, match='401'):
         GitHubIssues('token', 'owner/repo').crear('titulo de prueba', 'cuerpo', ['soporte'])
+
+
+def test_github_simulado_comenta_en_issue_existente(tmp_path):
+    gh = GitHubIssues('', '', tmp_path / 'issues.json')
+    creado = gh.crear('No se pueden cargar facturas', 'cuerpo del issue', ['soporte'])
+    com = gh.comentar(creado['url'], 'Otro cliente reporta lo mismo')
+    assert com['numero'] == 1 and com['simulado']
+    with pytest.raises(GitHubError):
+        gh.comentar(99, 'no existe')
+
+
+def test_github_real_usa_la_api_rest_y_descarta_pull_requests(monkeypatch):
+    llamadas = []
+
+    def fake(method, url, **kw):
+        llamadas.append((method, url, kw))
+        if method == 'GET':
+            return httpx.Response(200, json=[
+                {'number': 7, 'title': 'No se pueden cargar facturas', 'html_url': 'https://github.com/o/r/issues/7'},
+                {'number': 8, 'title': 'Cargar facturas más rápido', 'html_url': 'https://github.com/o/r/pull/8',
+                 'pull_request': {}}])
+        if url.endswith('/comments'):
+            return httpx.Response(201, json={'html_url': 'https://github.com/o/r/issues/7#issuecomment-1'})
+        return httpx.Response(201, json={'number': 9, 'html_url': 'https://github.com/o/r/issues/9'})
+
+    monkeypatch.setattr(httpx, 'request', fake)
+    gh = GitHubIssues('token', 'o/r')
+    assert [i['numero'] for i in gh.buscar_abiertos('cargar facturas')] == [7]
+    assert llamadas[0][2]['params']['labels'] == 'soporte'
+    assert llamadas[0][2]['headers']['Authorization'] == 'Bearer token'
+    assert gh.crear('Error al cargar facturas', 'cuerpo', ['soporte', 'prioridad-alta']) == \
+        {'numero': 9, 'url': 'https://github.com/o/r/issues/9', 'simulado': False}
+    assert llamadas[-1][2]['json']['labels'] == ['soporte', 'prioridad-alta']
+    assert gh.comentar('https://github.com/o/r/issues/7', 'otro reporte')['url'].endswith('issuecomment-1')
+    assert llamadas[-1][1].endswith('/repos/o/r/issues/7/comments')
