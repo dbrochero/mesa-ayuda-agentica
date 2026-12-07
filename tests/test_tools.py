@@ -80,9 +80,12 @@ def test_github_real_usa_la_api_rest_y_descarta_pull_requests(monkeypatch):
         llamadas.append((method, url, kw))
         if method == 'GET':
             return httpx.Response(200, json=[
-                {'number': 7, 'title': 'No se pueden cargar facturas', 'html_url': 'https://github.com/o/r/issues/7'},
+                {'number': 7, 'title': 'No se pueden cargar facturas', 'html_url': 'https://github.com/o/r/issues/7',
+                 'labels': [{'name': 'soporte'}]},
+                {'number': 6, 'title': 'Cargar facturas: idea', 'html_url': 'https://github.com/o/r/issues/6',
+                 'labels': [{'name': 'mejora'}]},
                 {'number': 8, 'title': 'Cargar facturas más rápido', 'html_url': 'https://github.com/o/r/pull/8',
-                 'pull_request': {}}])
+                 'labels': [{'name': 'soporte'}], 'pull_request': {}}])
         if url.endswith('/comments'):
             return httpx.Response(201, json={'html_url': 'https://github.com/o/r/issues/7#issuecomment-1'})
         return httpx.Response(201, json={'number': 9, 'html_url': 'https://github.com/o/r/issues/9'})
@@ -90,7 +93,6 @@ def test_github_real_usa_la_api_rest_y_descarta_pull_requests(monkeypatch):
     monkeypatch.setattr(httpx, 'request', fake)
     gh = GitHubIssues('token', 'o/r')
     assert [i['numero'] for i in gh.buscar_abiertos('cargar facturas')] == [7]
-    assert llamadas[0][2]['params']['labels'] == 'soporte'
     assert llamadas[0][2]['headers']['Authorization'] == 'Bearer token'
     assert gh.crear('Error al cargar facturas', 'cuerpo', ['soporte', 'prioridad-alta']) == \
         {'numero': 9, 'url': 'https://github.com/o/r/issues/9', 'simulado': False}

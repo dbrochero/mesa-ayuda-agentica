@@ -75,9 +75,12 @@ class GitHubIssues:
         if self.mock:
             issues = [i for i in self._mock_load() if i['state'] == 'open']
         else:
+            # Se filtra la etiqueta acá y no con `labels=`: ese filtro de la API tarda unos segundos en
+            # ver un issue recién creado, y un segundo reporte inmediato terminaba duplicándolo.
             issues = self._request('GET', f'/repos/{self.repo}/issues',
-                                   params={'state': 'open', 'labels': 'soporte', 'per_page': 100}).json()
-            issues = [i for i in issues if 'pull_request' not in i]  # la API mezcla PRs con issues
+                                   params={'state': 'open', 'per_page': 100}).json()
+            issues = [i for i in issues if 'pull_request' not in i  # la API mezcla PRs con issues
+                      and any(l['name'] == 'soporte' for l in i.get('labels', []))]
         similares = [{'numero': i['number'], 'titulo': i['title'], 'url': i['html_url'],
                       'parecido': round(_parecido(consulta, i['title']), 2)} for i in issues]
         return sorted([s for s in similares if s['parecido'] >= minimo], key=lambda s: -s['parecido'])
