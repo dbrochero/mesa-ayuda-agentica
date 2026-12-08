@@ -43,7 +43,7 @@ sequenceDiagram
     participant P as verificar_politica
 
     G->>A: ticket
-    loop hasta 5 tools (+3 decisiones extra)
+    loop hasta 5 tools (+1 decisión final y hasta 3 propuestas rechazadas)
         A->>M: prompt de sistema (rol + skill + tools + esquema) y observaciones
         M-->>A: AgentDecision (JSON validado)
         alt tool_call
@@ -73,6 +73,16 @@ Manejo de errores:
 | Argumentos inválidos | Validación Pydantic en el registry, el error se observa |
 | La tool lanza una excepción | Se convierte en observación con el error |
 | Misma tool con los mismos argumentos | No se ejecuta; se observa el aviso |
+| La propuesta saltea un paso obligatorio de la skill o cita una fuente no observada | `verificar_politica` la devuelve al modelo con todos los motivos juntos; si repite lo mismo o se queda sin pasos, derivación automática |
+
+Pasos obligatorios que exige `verificar_politica` (`pasos_obligatorios` en `app/agent.py`, la misma
+definición que usa la evaluación):
+
+| Acción propuesta | Pasos que tienen que estar observados |
+|---|---|
+| `responder`, `derivar` | `consultar_cliente` (del cliente del ticket) y `buscar_kb` |
+| `pedir_datos` | Los anteriores y `clasificar_prioridad` |
+| `escalar` | Los anteriores y `buscar_issues` |
 | Se agotan los pasos | Derivación automática a una persona |
 | Propuesta que no cumple la política | Se devuelve con los motivos; si insiste o no quedan pasos, derivación |
 

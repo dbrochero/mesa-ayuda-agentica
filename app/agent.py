@@ -1,6 +1,7 @@
 """Loop del agente (C9-C10): decidir → ejecutar tool → observar, hasta proponer una acción."""
 from __future__ import annotations
 import json
+import re
 from .contracts import AgentDecision, PropuestaAccion
 from .llm import DecisionProvider
 from .observability import NULA, Observabilidad
@@ -17,6 +18,31 @@ FORMATO = """Respondé SIEMPRE con un único objeto JSON con este esquema (Agent
 - Para usar una tool: {{"action": "tool_call", "tool_name": "...", "tool_args": {{...}}, "explanation": "..."}}
 - Para terminar: {{"action": "finish", "explanation": "...", "propuesta": {{...PropuestaAccion...}}}}
 Usá solo las tools listadas. No repitas una tool con los mismos argumentos."""
+
+# Propuestas que la política puede devolver al modelo antes de derivar a una persona.
+MAX_RECHAZOS = 3
+
+
+# Solo frases que afirman cuántos usuarios están AFECTADOS ("afecta a 4 usuarios", "4 usuarios afectados").
+# Cifras de la KB como "el plan Pyme permite 5 usuarios" no se controlan.
+AFECTADOS = re.compile(r'afecta\w*\s+(?:a\s+)?(?:(?:los|sus)\s+)?(\d+)\s+usuari|(?<!\d)(\d+)\s+usuari\w*\s+afectad',
+                       re.IGNORECASE)
+
+
+def _numero_en_ticket(n, ticket: dict) -> bool:
+    texto = f"{ticket.get('asunto', '')} {ticket.get('mensaje', '')}"
+    return re.search(rf'(?<!\d){re.escape(str(n))}(?!\d)', texto) is not None
+
+
+def validar_usuarios_afectados(args: dict, ticket: dict) -> tuple[dict, object]:
+    """El LLM puede pasar usuarios_afectados a clasificar_prioridad. Solo se acepta si ese número
+    aparece en el texto del ticket; si no (por ejemplo, copiado del campo `usuarios` del cliente), se descarta."""
+    n = (args or {}).get('usuarios_afectados')
+    if n is None:
+        return args, None
+    if _numero_en_ticket(n, ticket):
+        return args, None
+    return {k: v for k, v in args.items() if k != 'usuarios_afectados'}, n
 
 
 def build_system_prompt(skill: Skill, registry: ToolRegistry) -> str:
@@ -45,23 +71,59 @@ def _llamadas_ok(observaciones: list[dict], tool: str) -> list[dict]:
     return [o['resultado']['output'] for o in observaciones if o['tool'] == tool and o['resultado'].get('ok')]
 
 
-def verificar_politica(propuesta: PropuestaAccion, observaciones: list[dict]) -> list[str]:
+def pasos_obligatorios(accion: str) -> list[str]:
+    """Pasos de la skill (instructions.md, pasos 2 a 5) que toda propuesta de esa acción tiene que haber hecho.
+
+    Conocer al cliente y buscar en la KB son obligatorios siempre: también para derivar, porque "no hay
+    información en la KB" solo se puede afirmar después de buscar. Pedir datos o escalar implica tratar el
+    ticket como incidente, así que la prioridad sale de clasificar_prioridad; escalar además exige buscar
+    issues duplicados. Es la misma definición que usa la evaluación (evals/evaluar.py, tools_requeridas).
+    """
+    pasos = ['consultar_cliente', 'buscar_kb']
+    if accion in {'escalar', 'pedir_datos'}:
+        pasos.append('clasificar_prioridad')
+    if accion == 'escalar':
+        pasos.append('buscar_issues')
+    return pasos
+
+
+MOTIVO_PASO = {
+    'consultar_cliente': 'Consultá al cliente del ticket con consultar_cliente (plan, estado de cuenta, historial).',
+    'buscar_kb': 'Buscá evidencia con buscar_kb antes de proponer; sin buscar no podés afirmar que la KB no lo cubre.',
+    'clasificar_prioridad': 'Calculá la prioridad con clasificar_prioridad (no la inventes).',
+    'buscar_issues': 'Antes de proponer un issue, buscá duplicados con buscar_issues.',
+}
+
+
+def verificar_politica(propuesta: PropuestaAccion, observaciones: list[dict],
+                       ticket: dict | None = None) -> list[str]:
     """Pasos obligatorios de la skill que el sistema verifica en código, no solo en el prompt.
 
-    Un LLM puede saltarse pasos (en las primeras pruebas Gemini escalaba sin buscar issues duplicados
-    ni clasificar la prioridad). La propuesta se devuelve al modelo con el motivo, en vez de aceptarla.
+    Un LLM puede saltarse pasos: en la evaluación de 40 tickets Gemini acertaba la acción pero solo hacía el
+    53% de los pasos obligatorios, y en un caso derivó diciendo que la KB no tenía información sin haberla
+    consultado. Si falta un paso, la propuesta se devuelve al modelo con todos los motivos juntos, para que
+    haga los pasos y vuelva a proponer.
     """
     faltan = []
-    if propuesta.accion == 'escalar':
-        if not _llamadas_ok(observaciones, 'clasificar_prioridad'):
-            faltan.append('Para escalar, calculá la prioridad con clasificar_prioridad (no la inventes).')
-        if not _llamadas_ok(observaciones, 'buscar_issues'):
-            faltan.append('Antes de proponer un issue, buscá duplicados con buscar_issues.')
+    for tool in pasos_obligatorios(propuesta.accion):
+        hechas = _llamadas_ok(observaciones, tool)
+        if tool == 'consultar_cliente' and ticket is not None:
+            hechas = [o for o in observaciones if o['tool'] == tool and o['resultado'].get('ok')
+                      and o['args'].get('cliente_id') == ticket['cliente_id']]
+        if not hechas:
+            faltan.append(f'Para {propuesta.accion}: ' + MOTIVO_PASO[tool])
     if propuesta.fuentes:
         vistas = {r['fuente'] for out in _llamadas_ok(observaciones, 'buscar_kb') for r in out.get('resultados', [])}
         inventadas = [f for f in propuesta.fuentes if f not in vistas]
         if inventadas:
             faltan.append(f'Citaste fuentes que no salieron de buscar_kb: {inventadas}. Citá solo artículos observados.')
+    if ticket is not None:
+        textos = [propuesta.respuesta_cliente] + ([propuesta.issue.titulo, propuesta.issue.cuerpo] if propuesta.issue else [])
+        cifras = sorted({n for t in textos for m in AFECTADOS.findall(t) for n in m
+                         if n and not _numero_en_ticket(n, ticket)})
+        if cifras:
+            faltan.append(f'Mencionás {", ".join(cifras)} usuarios afectados, pero el ticket no lo dice. El campo '
+                          '`usuarios` del cliente es el total de la cuenta, no los afectados: sacá esa cifra.')
     return faltan
 
 
@@ -92,8 +154,8 @@ def _loop(ticket: dict, provider: DecisionProvider, registry: ToolRegistry, skil
     tracer.emit('agent_started', ticket_id=ticket['ticket_id'], provider=provider.name)
 
     avisos: list[str] = []
-    # Un paso de tool por iteración, +1 para la decisión final y +2 para corregir propuestas rechazadas.
-    for paso in range(max_steps + 3):
+    # Un paso de tool por iteración, +1 para la decisión final y hasta MAX_RECHAZOS propuestas rechazadas.
+    for paso in range(max_steps + 1 + MAX_RECHAZOS):
         restantes = max_steps - len(observaciones)
         state = {'ticket': ticket, 'observaciones': observaciones}
         prompt = build_user_prompt(ticket, observaciones, restantes, avisos)
@@ -117,7 +179,7 @@ def _loop(ticket: dict, provider: DecisionProvider, registry: ToolRegistry, skil
                     explanation=d.explanation, intentos=res.intentos)
 
         if d.action == 'finish':
-            faltan = verificar_politica(d.propuesta, observaciones)
+            faltan = verificar_politica(d.propuesta, observaciones, ticket)
             if not faltan:
                 return _fin(d.propuesta, observaciones, uso, tracer)
             tracer.emit('policy_check_failed', paso=paso, accion=d.propuesta.accion, motivos=faltan)
@@ -134,6 +196,11 @@ def _loop(ticket: dict, provider: DecisionProvider, registry: ToolRegistry, skil
             tracer.emit('max_steps_reached', pasos=len(observaciones))
             return _fin(propuesta_de_respaldo('se alcanzó el máximo de pasos'), observaciones, uso, tracer,
                         fallback=True)
+        if d.tool_name == 'clasificar_prioridad':
+            d.tool_args, descartado = validar_usuarios_afectados(d.tool_args, ticket)
+            if descartado is not None:
+                tracer.emit('arg_descartado', paso=paso, tool=d.tool_name, arg='usuarios_afectados',
+                            valor=descartado, motivo='el número no aparece en el ticket')
         if any(o['tool'] == d.tool_name and o['args'] == d.tool_args for o in observaciones):
             resultado = {'ok': False, 'error': 'Llamada repetida con los mismos argumentos: usá lo ya observado'}
         else:
