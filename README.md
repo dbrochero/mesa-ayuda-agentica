@@ -92,38 +92,9 @@ Datos incluidos en el repo (todos ficticios): 14 artículos de KB en `data/kb/`,
 **Agente único robusto** (enfoque A de la guía) sobre un grafo LangGraph de cuatro nodos. El detalle de cada
 componente, los contratos y los eventos de traza están en [`docs/arquitectura.md`](docs/arquitectura.md).
 
-```mermaid
-flowchart TD
-    subgraph Interfaces
-        CLI[Consola<br/>scripts/demo_consola.py]
-        API[API FastAPI<br/>app/api.py]
-        UI[Streamlit<br/>ui/streamlit_app.py]
-    end
-    UI --> API
-    CLI & API --> SVC[MesaAyuda<br/>app/service.py]
-    SVC --> G
+![Diagrama de arquitectura](docs/arquitectura.png)
 
-    subgraph G[Grafo LangGraph · app/graph.py]
-        N1[cargar_contexto] --> N2[agente<br/>loop decidir → tool → observar]
-        N2 --> N3{{revision<br/>interrupt: aprobar / editar / rechazar}}
-        N3 --> N4[ejecutar]
-    end
-
-    N2 <--> LLM[Proveedor de decisión<br/>Gemini · Ollama · reglas]
-    N2 --> SK[Skill politica-soporte<br/>instrucciones, prioridades, plantillas, ejemplos]
-    N2 --> POL[verificar_politica<br/>pasos obligatorios en código]
-    N2 --> REG[ToolRegistry<br/>allowlist + validación Pydantic]
-
-    REG --> T1[buscar_kb] --> QD[(Qdrant local<br/>KB vectorizada)]
-    REG --> T2[consultar_cliente] --> DB[(SQLite<br/>clientes, tickets, historial)]
-    REG --> T3[clasificar_prioridad<br/>reglas de la skill]
-    REG --> T4[buscar_issues] --> GH[GitHub Issues API]
-
-    N4 -->|solo si se aprobó| GH
-    N4 --> DB
-    G -.checkpoints.-> CK[(SQLite<br/>SqliteSaver)]
-    N2 -.eventos.-> TR[Trazas JSONL<br/>var/traces · Langfuse opcional]
-```
+Fuente editable: [`docs/arquitectura.svg`](docs/arquitectura.svg).
 
 | Pieza | Dónde | Qué hace |
 |---|---|---|
@@ -187,7 +158,6 @@ proyecto corre**: decide con la política por reglas y simula GitHub.
 | `GITHUB_TOKEN`, `GITHUB_REPO` | _(vacías)_ | Token fine-grained con permiso "Issues: Read and write" y repo `owner/nombre` donde se crean. Si falta alguno, se simula en `var/issues_mock.json`. |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_HOST`, `LANGFUSE_ENVIRONMENT` | _(vacías)_ | Monitoreo opcional en Langfuse. |
 | `AGENT_MAX_STEPS` | `5` | Máximo de llamadas a tools por ticket. |
-
 | `API_URL` | `http://localhost:8000` | Dónde la UI encuentra la API (Docker Compose lo configura solo). |
 | `OLLAMA_BASE_URL_DOCKER` | `http://host.docker.internal:11434` | Ollama en la máquina anfitriona cuando se corre con Docker. |
 
