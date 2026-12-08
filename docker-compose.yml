@@ -14,7 +14,9 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
-      - mesa_var:/app/var        # checkpoints, memoria, índice y trazas sobreviven a los reinicios
+      # Memoria (mesa_ayuda.db), checkpoints, índice de la KB y trazas quedan en ./var del host:
+      # sobreviven a cualquier reinicio y se pueden abrir desde la máquina (por ejemplo con sqlite3).
+      - ./var:/app/var
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/ready')"]
       interval: 10s
@@ -36,6 +38,3 @@ services:
       api:
         condition: service_healthy
     restart: unless-stopped
-
-volumes:
-  mesa_var:

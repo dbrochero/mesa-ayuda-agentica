@@ -173,10 +173,11 @@ docker compose up --build
 - Interfaz Streamlit: <http://localhost:8501>
 - API y Swagger: <http://localhost:8000/docs>
 
-Una sola imagen corre la API (FastAPI) y la UI (Streamlit). El estado (memoria de clientes, checkpoints de
-LangGraph, índice de la KB y trazas) vive en el volumen `mesa_var`: una revisión pendiente sigue ahí después
-de `docker compose restart api` o `docker compose down`. `docker compose down -v` borra todo y vuelve a los
-datos de demo.
+Una sola imagen corre la API (FastAPI) y la UI (Streamlit). El estado (memoria de clientes y tickets en
+`var/mesa_ayuda.db`, checkpoints de LangGraph en `var/checkpoints.db`, índice de la KB y trazas) se guarda en
+la carpeta `var/` del repo, montada en el contenedor: sobrevive a Ctrl+C, `docker compose down`, `--build` y
+reinicios, y se puede abrir desde la máquina (`sqlite3 var/mesa_ayuda.db "select * from tickets"`). Para
+volver a los datos de demo, borrar `var/` con los contenedores detenidos. `var/` no se versiona.
 
 ### Sin Docker
 
