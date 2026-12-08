@@ -8,7 +8,7 @@ el estado y la traza tal como están implementados.
 `ui/streamlit_app.py` (Streamlit) → `app/api.py` (FastAPI) → `app/service.py` (`MesaAyuda`, única puerta al
 agente) → `app/graph.py` (grafo LangGraph). La consola (`scripts/demo_consola.py`) y la evaluación
 (`evals/evaluar.py`) usan el mismo servicio. Con Docker Compose, la API y la UI son dos contenedores de la
-misma imagen y el estado vive en el volumen `mesa_var`.
+misma imagen y el estado vive en la carpeta `var/` del host, montada en `/app/var`.
 
 ## Grafo
 
