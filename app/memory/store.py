@@ -57,6 +57,10 @@ class Store:
             row = conn.execute('SELECT * FROM clientes WHERE cliente_id=?', (cliente_id,)).fetchone()
         return dict(row) if row else None
 
+    def list_clientes(self) -> list[dict]:
+        with self._conn() as conn:
+            return [dict(r) for r in conn.execute('SELECT * FROM clientes ORDER BY cliente_id')]
+
     def get_ticket(self, ticket_id: str) -> dict | None:
         with self._conn() as conn:
             row = conn.execute('SELECT * FROM tickets WHERE ticket_id=?', (ticket_id,)).fetchone()
