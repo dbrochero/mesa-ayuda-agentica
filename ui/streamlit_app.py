@@ -81,8 +81,10 @@ tab_tickets, tab_run, tab_nuevo = st.tabs([TAB_TICKETS, TAB_REVISION, TAB_NUEVO]
 # --- tickets ---
 with tab_tickets:
     tickets = api('GET', '/tickets') or []
-    filtro = st.segmented_control('Estado', ['todos', 'abierto', 'esperando_cliente', 'escalado', 'derivado',
-                                             'resuelto'], default='abierto')
+    estados = ['todos', 'abierto', 'esperando_cliente', 'escalado', 'derivado', 'resuelto']
+    cuenta = {e: sum(t['estado'] == e for t in tickets) for e in estados[1:]}
+    cuenta['todos'] = len(tickets)
+    filtro = st.segmented_control('Estado', estados, default='todos', format_func=lambda e: f'{e} ({cuenta[e]})')
     visibles = [t for t in tickets if filtro in (None, 'todos') or t['estado'] == filtro]
     if not visibles:
         st.info('No hay tickets con ese estado.')
