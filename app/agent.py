@@ -20,14 +20,24 @@ FORMATO = """Respondé SIEMPRE con un único objeto JSON con este esquema (Agent
 Usá solo las tools listadas. No repitas una tool con los mismos argumentos."""
 
 
+# Solo frases que afirman cuántos usuarios están AFECTADOS ("afecta a 4 usuarios", "4 usuarios afectados").
+# Cifras de la KB como "el plan Pyme permite 5 usuarios" no se controlan.
+AFECTADOS = re.compile(r'afecta\w*\s+(?:a\s+)?(?:(?:los|sus)\s+)?(\d+)\s+usuari|(?<!\d)(\d+)\s+usuari\w*\s+afectad',
+                       re.IGNORECASE)
+
+
+def _numero_en_ticket(n, ticket: dict) -> bool:
+    texto = f"{ticket.get('asunto', '')} {ticket.get('mensaje', '')}"
+    return re.search(rf'(?<!\d){re.escape(str(n))}(?!\d)', texto) is not None
+
+
 def validar_usuarios_afectados(args: dict, ticket: dict) -> tuple[dict, object]:
     """El LLM puede pasar usuarios_afectados a clasificar_prioridad. Solo se acepta si ese número
     aparece en el texto del ticket; si no (por ejemplo, copiado del campo `usuarios` del cliente), se descarta."""
     n = (args or {}).get('usuarios_afectados')
     if n is None:
         return args, None
-    texto = f"{ticket.get('asunto', '')} {ticket.get('mensaje', '')}"
-    if re.search(rf'(?<!\d){re.escape(str(n))}(?!\d)', texto):
+    if _numero_en_ticket(n, ticket):
         return args, None
     return {k: v for k, v in args.items() if k != 'usuarios_afectados'}, n
 
@@ -58,7 +68,7 @@ def _llamadas_ok(observaciones: list[dict], tool: str) -> list[dict]:
     return [o['resultado']['output'] for o in observaciones if o['tool'] == tool and o['resultado'].get('ok')]
 
 
-def verificar_politica(propuesta: PropuestaAccion, observaciones: list[dict]) -> list[str]:
+def verificar_politica(propuesta: PropuestaAccion, observaciones: list[dict], ticket: dict | None = None) -> list[str]:
     """Pasos obligatorios de la skill que el sistema verifica en código, no solo en el prompt.
 
     Un LLM puede saltarse pasos (en las primeras pruebas Gemini escalaba sin buscar issues duplicados
@@ -75,6 +85,13 @@ def verificar_politica(propuesta: PropuestaAccion, observaciones: list[dict]) ->
         inventadas = [f for f in propuesta.fuentes if f not in vistas]
         if inventadas:
             faltan.append(f'Citaste fuentes que no salieron de buscar_kb: {inventadas}. Citá solo artículos observados.')
+    if ticket is not None:
+        textos = [propuesta.respuesta_cliente] + ([propuesta.issue.titulo, propuesta.issue.cuerpo] if propuesta.issue else [])
+        cifras = sorted({n for t in textos for m in AFECTADOS.findall(t) for n in m
+                         if n and not _numero_en_ticket(n, ticket)})
+        if cifras:
+            faltan.append(f'Mencionás {", ".join(cifras)} usuarios afectados, pero el ticket no lo dice. El campo '
+                          '`usuarios` del cliente es el total de la cuenta, no los afectados: sacá esa cifra.')
     return faltan
 
 
@@ -130,7 +147,7 @@ def _loop(ticket: dict, provider: DecisionProvider, registry: ToolRegistry, skil
                     explanation=d.explanation, intentos=res.intentos)
 
         if d.action == 'finish':
-            faltan = verificar_politica(d.propuesta, observaciones)
+            faltan = verificar_politica(d.propuesta, observaciones, ticket)
             if not faltan:
                 return _fin(d.propuesta, observaciones, uso, tracer)
             tracer.emit('policy_check_failed', paso=paso, accion=d.propuesta.accion, motivos=faltan)
