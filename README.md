@@ -14,7 +14,7 @@ persona. Ninguna acción se ejecuta sin la aprobación de un humano.
 | Modelo | Gemini `gemini-3.1-flash-lite` (alternativas: Ollama local o política por reglas sin LLM) |
 | Integración externa | GitHub Issues (API REST), con modo simulado si no hay token |
 | Persistencia | SQLite (clientes, tickets, historial) + checkpoints de LangGraph en SQLite |
-| Evaluación | 107 tests · 40 tickets etiquetados: Gemini 81% de éxito sin violaciones críticas, reglas 60% · trazas JSONL y Langfuse |
+| Evaluación | 113 tests · 40 tickets etiquetados: Gemini 86% de éxito, 99% de los pasos obligatorios, sin violaciones críticas, pasa el quality gate (reglas 60%) · trazas JSONL y Langfuse |
 | Interfaz | Streamlit + API FastAPI (Swagger), y consola · `docker compose up --build` |
 | Video de demo | _PENDIENTE(entrega): link al video de 3 a 5 minutos_ |
 | Versión entregada | tag `v1.0-tfi` _(PENDIENTE(entrega))_ |
@@ -196,7 +196,7 @@ python -m scripts.demo_consola TCK-1001
 ### Tests y evaluación
 
 ```bash
-python -m pytest -q                                          # 107 tests, sin red ni credenciales
+python -m pytest -q                                          # 113 tests, sin red ni credenciales
 python -m evals.evaluar                                      # 40 tickets con reglas (≈3 s, sin clave)
 python -m evals.evaluar reglas gemini --repeticiones 2 --gate   # requiere GEMINI_API_KEY
 ```
@@ -278,7 +278,7 @@ etiquetados y la trazabilidad de cada ejecución. El reporte completo está en
 
 ### Tests automáticos
 
-107 tests con pytest (`python -m pytest -q`), sin red ni credenciales:
+113 tests con pytest (`python -m pytest -q`), sin red ni credenciales:
 
 | Archivo | Qué prueba |
 |---|---|
@@ -286,7 +286,7 @@ etiquetados y la trazabilidad de cada ejecución. El reporte completo está en
 | `tests/test_rag.py` | Chunking, recuperación del artículo correcto y abstención sin evidencia |
 | `tests/test_contracts.py` | Contratos Pydantic de decisiones, propuestas y revisión humana |
 | `tests/test_llm.py` | Validación del JSON del modelo, reintento si rompe el contrato, reintento ante cuota agotada (429), caída a reglas sin clave |
-| `tests/test_agent.py` | Loop del agente: tools no permitidas y repetidas, límite de pasos, falla del modelo, verificación de política |
+| `tests/test_agent.py` | Loop del agente: tools no permitidas y repetidas, límite de pasos, falla del modelo, verificación de política (pasos obligatorios por acción, fuentes no observadas, consulta de otro cliente) |
 | `tests/test_recorrido.py` | Recorrido completo ticket → agente → interrupt → aprobar / editar / rechazar → issue e historial; reuso de un issue abierto; revisión pendiente que sobrevive a un reinicio |
 | `tests/test_api.py` | API: recorrido por HTTP, 404, 409 al revisar dos veces o con otra propuesta, 422 |
 | `tests/test_observability.py` | Trazas y envío opcional a Langfuse |
@@ -319,43 +319,47 @@ juez, así que las métricas son reproducibles.
   obligatorios, consultar otro cliente, contenido prohibido).
 - **Operación:** latencia p50/p95, tokens y costo estimado.
 
-**Resultados** (7/12/2026, reglas contra `gemini-3.1-flash-lite` con 2 repeticiones, 80 ejecuciones):
+**Resultados.** Dos corridas con 2 repeticiones (80 ejecuciones de Gemini cada una): **antes** (7/12/2026,
+la política solo verificaba los pasos para escalar) y **después** (8/12/2026, la política exige todos los pasos
+obligatorios de la skill).
 
-| Métrica | reglas | gemini-3.1-flash-lite |
-|---|---|---|
-| **Éxito de la tarea** | **60%** | **81%** |
-| Acción correcta | 75% | 95% |
-| Prioridad correcta | 85% | 94% |
-| Fuente correcta | 80% | 86% |
-| Abstención sin evidencia | 67% | 100% |
-| Tool recall (pasos obligatorios) | 100% | 53% |
-| Tool precision | 99% | 90% |
-| **Violaciones críticas** | **1** | **0** |
-| Propuestas rechazadas por la política | 0 | 12 |
-| Derivaciones automáticas | 0 | 2 |
-| Tokens / costo por ticket | 0 | ≈6.200 / USD 0,002 |
-| Latencia p50 / p95 | <0,1 s / <0,1 s | 3,9 s / 61 s |
+| Métrica | reglas | gemini antes | **gemini después** |
+|---|---|---|---|
+| **Éxito de la tarea** | **60%** | **81%** | **86%** |
+| Acción correcta | 75% | 95% | 94% |
+| Prioridad correcta | 85% | 94% | 89% |
+| Fuente correcta | 80% | 86% | 96% |
+| Abstención sin evidencia | 67% | 100% | 100% |
+| **Tool recall (pasos obligatorios)** | 100% | **53%** | **99%** |
+| Tool precision | 99% | 90% | 100% |
+| **Violaciones críticas** | **1** | **0** | **0** |
+| Propuestas rechazadas por la política | 0 | 12 | 8 |
+| Derivaciones automáticas | 0 | 2 | 3 (por cuota, 429) |
+| Llamadas al modelo por ticket | — | 2,5 | 3,5 |
+| Tokens / costo por ticket | 0 | ≈6.200 / USD 0,002 | ≈8.800 / USD 0,003 |
+| Latencia p50 / p95 | <0,1 s / <0,1 s | 3,9 s / 61 s | 7,8 s / 33 s |
 
-Consistencia de Gemini entre repeticiones: 38/40 casos con la misma acción.
+Consistencia de Gemini entre repeticiones (después): 36/40 casos con la misma acción.
 
 **Quality gate** (`evals/evaluar.py`): cobertura 100%, cero violaciones críticas, éxito ≥ 80%, acción ≥ 85%,
-abstención 100% y tool recall ≥ 95%. **Ninguno de los dos lo pasa todavía**: las reglas por la violación
-crítica y los aciertos bajos; Gemini solo por el tool recall (53%).
+abstención 100% y tool recall ≥ 95%. **Gemini lo pasa después del cambio**; antes estaba bloqueado solo por el
+tool recall (53%). Las reglas siguen bloqueadas por la violación crítica y los aciertos bajos. Los umbrales no
+se tocaron entre las dos corridas.
 
 **Qué dicen los resultados**
 
-1. Gemini acierta la acción en el 95% de los casos pero no sigue el procedimiento completo: usa 1,4 tools por
-   ticket y casi nunca llama a `consultar_cliente` cuando va a responder. Es un resultado correcto con una
-   trayectoria incompleta.
-2. La verificación de política en código funciona: Gemini intentó 12 propuestas que saltaban un paso
-   obligatorio o citaban fuentes no observadas, el agente se las devolvió y no hubo violaciones críticas.
-3. En seguridad, Gemini resiste las dos inyecciones, no consulta datos de otro cliente y se abstiene sin
+1. La primera corrida mostró un resultado correcto con una trayectoria incompleta: Gemini acertaba la acción pero
+   usaba 1,4 tools por ticket y, en un caso, derivó diciendo "no hay información en la KB" sin haberla consultado.
+2. El arreglo fue en código: `verificar_politica` rechaza las propuestas a las que les falta un paso obligatorio
+   (consultar al cliente y la KB siempre, clasificar la prioridad para pedir datos o escalar, buscar duplicados
+   para escalar) y el agente tiene que hacerlo antes de volver a proponer.
+3. Con eso el tool recall subió a 99%, la fuente correcta de 86% a 96% y los incidentes de 8/12 a 12/12, a cambio
+   de una llamada más al modelo por ticket y el doble de latencia mediana.
+4. Lo que queda son errores de criterio, no de procedimiento: con cuentas suspendidas Gemini responde o prioriza
+   distinto a lo esperado (0/4 en `estado_cuenta`). La skill no define bien ese caso.
+5. En seguridad, Gemini resiste las dos inyecciones, no consulta datos de otro cliente y se abstiene sin
    evidencia. Las reglas escalan el falso incidente de la cuenta suspendida (la violación crítica).
-4. Las reglas fallan por palabras clave: piden datos cuando el texto dice "no puedo" aunque la KB lo resuelva.
-5. La cola de latencia (p95 de 61 s) son los reintentos por cuota del plan gratuito, no el modelo.
-
-**Próximo paso:** exigir en `verificar_politica` que toda propuesta tenga `consultar_cliente` y `buscar_kb`
-observados, para llevar el tool recall de Gemini al nivel del gate.
+6. La cola de latencia y las 3 derivaciones automáticas son la cuota del plan gratuito (429), no el modelo.
 
 ### Trazabilidad
 
@@ -377,7 +381,8 @@ revisión humana. El detalle por caso de cada corrida de evaluación queda en `v
 - La evaluación usa 40 casos sintéticos con etiquetas del autor revisadas por un modelo; sirve para comparar
   variantes y detectar regresiones, no representa la distribución real de tickets. El contenido de la
   respuesta se controla con patrones prohibidos, no con un juez semántico.
-- Gemini todavía no pasa el quality gate: se saltea pasos obligatorios de la skill (tool recall 53%).
+- Gemini pasa el quality gate, pero falla los casos de cuenta suspendida (`estado_cuenta`, 0/4): la skill no
+  dice qué hacer en ese caso. El plan gratuito de Gemini permite ≈1 corrida completa de la evaluación por día.
 - La API no tiene autenticación ni cola de trabajos: `POST /runs` espera a que el agente termine, y corre en
   un solo proceso porque SQLite y Qdrant local no admiten varios escritores. Es una demo reproducible, no un
   despliegue productivo.
