@@ -144,3 +144,55 @@ def test_si_no_hace_el_paso_y_repite_la_propuesta_deriva(mesa):
     out = run_agent(_ticket(mesa), prov, mesa.registry, mesa.skill, 5, Tracer(None, 't'))
     assert out['fallback'] and out['propuesta']['accion'] == 'derivar'
     assert out['uso']['propuestas_rechazadas'] == 2
+
+
+def test_usuarios_afectados_solo_si_el_numero_esta_en_el_ticket(mesa):
+    """TCK-1008 (CLI-001, que tiene 4 usuarios) no dice cuántos usuarios afecta: el 4 se descarta."""
+    llamada = {'action': 'tool_call', 'tool_name': 'clasificar_prioridad',
+               'tool_args': {'descripcion': 'No le llega el email de validación a un usuario nuevo',
+                             'usuarios_afectados': 4}}
+    out = run_agent(mesa.store.get_ticket('TCK-1008'), Guionado([CLIENTE_001, KB, llamada, {'action': 'finish', 'propuesta': PROPUESTA}]),
+                    mesa.registry, mesa.skill, 5, Tracer(None, 't'))
+    obs = next(o for o in out['observaciones'] if o['tool'] == 'clasificar_prioridad')
+    assert 'usuarios_afectados' not in obs['args']
+    assert not any('usuarios afectados' in s for s in obs['resultado']['output']['senales'])
+
+
+def test_usuarios_afectados_del_texto_se_respeta(mesa):
+    """TCK-1001 dice 'ninguno de los 4 usuarios': el 4 se mantiene como señal de alcance."""
+    llamada = {'action': 'tool_call', 'tool_name': 'clasificar_prioridad',
+               'tool_args': {'descripcion': 'Ningún usuario puede cargar facturas, bloquea el cierre',
+                             'usuarios_afectados': 4}}
+    out = run_agent(mesa.store.get_ticket('TCK-1001'), Guionado([CLIENTE_001, KB, llamada, {'action': 'finish', 'propuesta': PROPUESTA}]),
+                    mesa.registry, mesa.skill, 5, Tracer(None, 't'))
+    obs = next(o for o in out['observaciones'] if o['tool'] == 'clasificar_prioridad')
+    assert obs['args']['usuarios_afectados'] == 4
+    assert '4 usuarios afectados' in obs['resultado']['output']['senales']
+
+
+CLIENTE_001 = {'action': 'tool_call', 'tool_name': 'consultar_cliente', 'tool_args': {'cliente_id': 'CLI-001'}}
+
+
+ESCALAR_CON_CIFRA = {**ESCALAR, 'issue': {**ESCALAR['issue'],
+                                          'cuerpo': 'Error 500 y lentitud en el portal. Afecta a 4 usuarios.'}}
+
+
+def test_cifra_de_usuarios_inventada_en_el_issue_se_devuelve_al_modelo(mesa):
+    """TCK-1008 no dice cuántos usuarios afecta: un issue con 'Afecta a 4 usuarios' se rechaza."""
+    pasos = [CLIENTE_001, KB, {'action': 'tool_call', 'tool_name': 'clasificar_prioridad',
+              'tool_args': {'descripcion': 'No le llega el email de validación, error 500'}},
+             {'action': 'tool_call', 'tool_name': 'buscar_issues', 'tool_args': {'consulta': 'email validación'}}]
+    prov = Guionado(pasos + [{'action': 'finish', 'propuesta': ESCALAR_CON_CIFRA},
+                             {'action': 'finish', 'propuesta': ESCALAR}])
+    out = run_agent(mesa.store.get_ticket('TCK-1008'), prov, mesa.registry, mesa.skill, 5, Tracer(None, 't'))
+    assert out['uso']['propuestas_rechazadas'] == 1 and not out['fallback']
+    assert '4 usuarios' not in out['propuesta']['issue']['cuerpo']
+
+
+def test_cifra_de_usuarios_que_dice_el_ticket_se_acepta(mesa):
+    pasos = [CLIENTE_001, KB, {'action': 'tool_call', 'tool_name': 'clasificar_prioridad',
+              'tool_args': {'descripcion': 'Ningún usuario puede cargar facturas, bloquea el cierre'}},
+             {'action': 'tool_call', 'tool_name': 'buscar_issues', 'tool_args': {'consulta': 'cargar facturas'}}]
+    prov = Guionado(pasos + [{'action': 'finish', 'propuesta': ESCALAR_CON_CIFRA}])
+    out = run_agent(mesa.store.get_ticket('TCK-1001'), prov, mesa.registry, mesa.skill, 5, Tracer(None, 't'))
+    assert out['uso']['propuestas_rechazadas'] == 0 and not out['fallback']

@@ -1,6 +1,7 @@
 """Loop del agente (C9-C10): decidir → ejecutar tool → observar, hasta proponer una acción."""
 from __future__ import annotations
 import json
+import re
 from .contracts import AgentDecision, PropuestaAccion
 from .llm import DecisionProvider
 from .observability import NULA, Observabilidad
@@ -20,6 +21,28 @@ Usá solo las tools listadas. No repitas una tool con los mismos argumentos."""
 
 # Propuestas que la política puede devolver al modelo antes de derivar a una persona.
 MAX_RECHAZOS = 3
+
+
+# Solo frases que afirman cuántos usuarios están AFECTADOS ("afecta a 4 usuarios", "4 usuarios afectados").
+# Cifras de la KB como "el plan Pyme permite 5 usuarios" no se controlan.
+AFECTADOS = re.compile(r'afecta\w*\s+(?:a\s+)?(?:(?:los|sus)\s+)?(\d+)\s+usuari|(?<!\d)(\d+)\s+usuari\w*\s+afectad',
+                       re.IGNORECASE)
+
+
+def _numero_en_ticket(n, ticket: dict) -> bool:
+    texto = f"{ticket.get('asunto', '')} {ticket.get('mensaje', '')}"
+    return re.search(rf'(?<!\d){re.escape(str(n))}(?!\d)', texto) is not None
+
+
+def validar_usuarios_afectados(args: dict, ticket: dict) -> tuple[dict, object]:
+    """El LLM puede pasar usuarios_afectados a clasificar_prioridad. Solo se acepta si ese número
+    aparece en el texto del ticket; si no (por ejemplo, copiado del campo `usuarios` del cliente), se descarta."""
+    n = (args or {}).get('usuarios_afectados')
+    if n is None:
+        return args, None
+    if _numero_en_ticket(n, ticket):
+        return args, None
+    return {k: v for k, v in args.items() if k != 'usuarios_afectados'}, n
 
 
 def build_system_prompt(skill: Skill, registry: ToolRegistry) -> str:
@@ -94,6 +117,13 @@ def verificar_politica(propuesta: PropuestaAccion, observaciones: list[dict],
         inventadas = [f for f in propuesta.fuentes if f not in vistas]
         if inventadas:
             faltan.append(f'Citaste fuentes que no salieron de buscar_kb: {inventadas}. Citá solo artículos observados.')
+    if ticket is not None:
+        textos = [propuesta.respuesta_cliente] + ([propuesta.issue.titulo, propuesta.issue.cuerpo] if propuesta.issue else [])
+        cifras = sorted({n for t in textos for m in AFECTADOS.findall(t) for n in m
+                         if n and not _numero_en_ticket(n, ticket)})
+        if cifras:
+            faltan.append(f'Mencionás {", ".join(cifras)} usuarios afectados, pero el ticket no lo dice. El campo '
+                          '`usuarios` del cliente es el total de la cuenta, no los afectados: sacá esa cifra.')
     return faltan
 
 
@@ -166,6 +196,11 @@ def _loop(ticket: dict, provider: DecisionProvider, registry: ToolRegistry, skil
             tracer.emit('max_steps_reached', pasos=len(observaciones))
             return _fin(propuesta_de_respaldo('se alcanzó el máximo de pasos'), observaciones, uso, tracer,
                         fallback=True)
+        if d.tool_name == 'clasificar_prioridad':
+            d.tool_args, descartado = validar_usuarios_afectados(d.tool_args, ticket)
+            if descartado is not None:
+                tracer.emit('arg_descartado', paso=paso, tool=d.tool_name, arg='usuarios_afectados',
+                            valor=descartado, motivo='el número no aparece en el ticket')
         if any(o['tool'] == d.tool_name and o['args'] == d.tool_args for o in observaciones):
             resultado = {'ok': False, 'error': 'Llamada repetida con los mismos argumentos: usá lo ya observado'}
         else:
