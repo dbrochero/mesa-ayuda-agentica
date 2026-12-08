@@ -66,13 +66,25 @@ def build_graph(svc, checkpointer):
                 issue: IssuePropuesto | None = rev.issue_editado or propuesta.issue
                 if issue is not None:
                     try:
-                        issue_info = svc.github.crear(issue.titulo, issue.cuerpo, issue.etiquetas)
-                        t.emit('external_call', sistema='github', ok=True, **issue_info)
+                        # `soporte` es la etiqueta que usa buscar_issues para encontrarlo después.
+                        etiquetas = list(dict.fromkeys([*issue.etiquetas, 'soporte', f'prioridad-{issue.prioridad}']))
+                        issue_info = svc.github.crear(issue.titulo, issue.cuerpo, etiquetas)
+                        t.emit('external_call', sistema='github', ok=True, operacion='crear', **issue_info)
                     except GitHubError as exc:
-                        t.emit('external_call', sistema='github', ok=False, error=str(exc))
+                        t.emit('external_call', sistema='github', ok=False, operacion='crear', error=str(exc))
                         issue_info = {'error': str(exc)}
                 elif propuesta.issue_existente:
-                    issue_info = {'url': propuesta.issue_existente, 'existente': True}
+                    # Otro cliente con el mismo incidente: se suma como comentario en el issue abierto.
+                    texto = (f"Nuevo reporte del mismo incidente: {ticket['ticket_id']} ({ticket['cliente_id']}).\n\n"
+                             f"> {ticket['asunto']}\n\nPrioridad estimada: {propuesta.prioridad}.")
+                    try:
+                        comentario = svc.github.comentar(propuesta.issue_existente, texto)
+                        t.emit('external_call', sistema='github', ok=True, operacion='comentar', **comentario)
+                        issue_info = {'url': propuesta.issue_existente, 'existente': True,
+                                      'comentario': comentario['url'], 'simulado': comentario['simulado']}
+                    except GitHubError as exc:
+                        t.emit('external_call', sistema='github', ok=False, operacion='comentar', error=str(exc))
+                        issue_info = {'url': propuesta.issue_existente, 'existente': True, 'error': str(exc)}
             resultado = {'estado': 'ejecutado', 'respuesta_enviada': respuesta, 'issue': issue_info}
         svc.store.registrar_interaccion(
             ticket_id=ticket['ticket_id'], cliente_id=ticket['cliente_id'], accion=propuesta.accion,

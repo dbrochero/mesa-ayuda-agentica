@@ -19,6 +19,11 @@ def test_segundo_incidente_igual_reusa_el_issue_abierto(mesa):
     mesa.revisar(mesa.procesar('TCK-1001')['run_id'], {'decision': 'aprobar'})
     st = mesa.procesar('TCK-1001')
     assert st['propuesta']['issue'] is None and st['propuesta']['issue_existente']
+    final = mesa.revisar(st['run_id'], {'decision': 'aprobar'})
+    issue = final['resultado']['issue']
+    assert issue['existente'] and issue['comentario']  # se suma como comentario, no se duplica
+    issues = json.loads((mesa.settings.db_path.parent / 'issues_mock.json').read_text(encoding='utf-8'))
+    assert len(issues) == 1 and len(issues[0]['comments']) == 1
 
 
 def test_rechazo_no_ejecuta_nada(mesa):
