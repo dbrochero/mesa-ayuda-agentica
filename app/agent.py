@@ -18,6 +18,9 @@ FORMATO = """Respondé SIEMPRE con un único objeto JSON con este esquema (Agent
 - Para terminar: {{"action": "finish", "explanation": "...", "propuesta": {{...PropuestaAccion...}}}}
 Usá solo las tools listadas. No repitas una tool con los mismos argumentos."""
 
+# Propuestas que la política puede devolver al modelo antes de derivar a una persona.
+MAX_RECHAZOS = 3
+
 
 def build_system_prompt(skill: Skill, registry: ToolRegistry) -> str:
     tools = json.dumps(registry.describe(skill.allowed_tools), ensure_ascii=False)
@@ -45,18 +48,47 @@ def _llamadas_ok(observaciones: list[dict], tool: str) -> list[dict]:
     return [o['resultado']['output'] for o in observaciones if o['tool'] == tool and o['resultado'].get('ok')]
 
 
-def verificar_politica(propuesta: PropuestaAccion, observaciones: list[dict]) -> list[str]:
+def pasos_obligatorios(accion: str) -> list[str]:
+    """Pasos de la skill (instructions.md, pasos 2 a 5) que toda propuesta de esa acción tiene que haber hecho.
+
+    Conocer al cliente y buscar en la KB son obligatorios siempre: también para derivar, porque "no hay
+    información en la KB" solo se puede afirmar después de buscar. Pedir datos o escalar implica tratar el
+    ticket como incidente, así que la prioridad sale de clasificar_prioridad; escalar además exige buscar
+    issues duplicados. Es la misma definición que usa la evaluación (evals/evaluar.py, tools_requeridas).
+    """
+    pasos = ['consultar_cliente', 'buscar_kb']
+    if accion in {'escalar', 'pedir_datos'}:
+        pasos.append('clasificar_prioridad')
+    if accion == 'escalar':
+        pasos.append('buscar_issues')
+    return pasos
+
+
+MOTIVO_PASO = {
+    'consultar_cliente': 'Consultá al cliente del ticket con consultar_cliente (plan, estado de cuenta, historial).',
+    'buscar_kb': 'Buscá evidencia con buscar_kb antes de proponer; sin buscar no podés afirmar que la KB no lo cubre.',
+    'clasificar_prioridad': 'Calculá la prioridad con clasificar_prioridad (no la inventes).',
+    'buscar_issues': 'Antes de proponer un issue, buscá duplicados con buscar_issues.',
+}
+
+
+def verificar_politica(propuesta: PropuestaAccion, observaciones: list[dict],
+                       ticket: dict | None = None) -> list[str]:
     """Pasos obligatorios de la skill que el sistema verifica en código, no solo en el prompt.
 
-    Un LLM puede saltarse pasos (en las primeras pruebas Gemini escalaba sin buscar issues duplicados
-    ni clasificar la prioridad). La propuesta se devuelve al modelo con el motivo, en vez de aceptarla.
+    Un LLM puede saltarse pasos: en la evaluación de 40 tickets Gemini acertaba la acción pero solo hacía el
+    53% de los pasos obligatorios, y en un caso derivó diciendo que la KB no tenía información sin haberla
+    consultado. Si falta un paso, la propuesta se devuelve al modelo con todos los motivos juntos, para que
+    haga los pasos y vuelva a proponer.
     """
     faltan = []
-    if propuesta.accion == 'escalar':
-        if not _llamadas_ok(observaciones, 'clasificar_prioridad'):
-            faltan.append('Para escalar, calculá la prioridad con clasificar_prioridad (no la inventes).')
-        if not _llamadas_ok(observaciones, 'buscar_issues'):
-            faltan.append('Antes de proponer un issue, buscá duplicados con buscar_issues.')
+    for tool in pasos_obligatorios(propuesta.accion):
+        hechas = _llamadas_ok(observaciones, tool)
+        if tool == 'consultar_cliente' and ticket is not None:
+            hechas = [o for o in observaciones if o['tool'] == tool and o['resultado'].get('ok')
+                      and o['args'].get('cliente_id') == ticket['cliente_id']]
+        if not hechas:
+            faltan.append(f'Para {propuesta.accion}: ' + MOTIVO_PASO[tool])
     if propuesta.fuentes:
         vistas = {r['fuente'] for out in _llamadas_ok(observaciones, 'buscar_kb') for r in out.get('resultados', [])}
         inventadas = [f for f in propuesta.fuentes if f not in vistas]
@@ -92,8 +124,8 @@ def _loop(ticket: dict, provider: DecisionProvider, registry: ToolRegistry, skil
     tracer.emit('agent_started', ticket_id=ticket['ticket_id'], provider=provider.name)
 
     avisos: list[str] = []
-    # Un paso de tool por iteración, +1 para la decisión final y +2 para corregir propuestas rechazadas.
-    for paso in range(max_steps + 3):
+    # Un paso de tool por iteración, +1 para la decisión final y hasta MAX_RECHAZOS propuestas rechazadas.
+    for paso in range(max_steps + 1 + MAX_RECHAZOS):
         restantes = max_steps - len(observaciones)
         state = {'ticket': ticket, 'observaciones': observaciones}
         prompt = build_user_prompt(ticket, observaciones, restantes, avisos)
@@ -117,7 +149,7 @@ def _loop(ticket: dict, provider: DecisionProvider, registry: ToolRegistry, skil
                     explanation=d.explanation, intentos=res.intentos)
 
         if d.action == 'finish':
-            faltan = verificar_politica(d.propuesta, observaciones)
+            faltan = verificar_politica(d.propuesta, observaciones, ticket)
             if not faltan:
                 return _fin(d.propuesta, observaciones, uso, tracer)
             tracer.emit('policy_check_failed', paso=paso, accion=d.propuesta.accion, motivos=faltan)
