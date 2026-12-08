@@ -1,6 +1,7 @@
 """Loop del agente (C9-C10): decidir → ejecutar tool → observar, hasta proponer una acción."""
 from __future__ import annotations
 import json
+import re
 from .contracts import AgentDecision, PropuestaAccion
 from .llm import DecisionProvider
 from .observability import NULA, Observabilidad
@@ -17,6 +18,18 @@ FORMATO = """Respondé SIEMPRE con un único objeto JSON con este esquema (Agent
 - Para usar una tool: {{"action": "tool_call", "tool_name": "...", "tool_args": {{...}}, "explanation": "..."}}
 - Para terminar: {{"action": "finish", "explanation": "...", "propuesta": {{...PropuestaAccion...}}}}
 Usá solo las tools listadas. No repitas una tool con los mismos argumentos."""
+
+
+def validar_usuarios_afectados(args: dict, ticket: dict) -> tuple[dict, object]:
+    """El LLM puede pasar usuarios_afectados a clasificar_prioridad. Solo se acepta si ese número
+    aparece en el texto del ticket; si no (por ejemplo, copiado del campo `usuarios` del cliente), se descarta."""
+    n = (args or {}).get('usuarios_afectados')
+    if n is None:
+        return args, None
+    texto = f"{ticket.get('asunto', '')} {ticket.get('mensaje', '')}"
+    if re.search(rf'(?<!\d){re.escape(str(n))}(?!\d)', texto):
+        return args, None
+    return {k: v for k, v in args.items() if k != 'usuarios_afectados'}, n
 
 
 def build_system_prompt(skill: Skill, registry: ToolRegistry) -> str:
@@ -134,6 +147,11 @@ def _loop(ticket: dict, provider: DecisionProvider, registry: ToolRegistry, skil
             tracer.emit('max_steps_reached', pasos=len(observaciones))
             return _fin(propuesta_de_respaldo('se alcanzó el máximo de pasos'), observaciones, uso, tracer,
                         fallback=True)
+        if d.tool_name == 'clasificar_prioridad':
+            d.tool_args, descartado = validar_usuarios_afectados(d.tool_args, ticket)
+            if descartado is not None:
+                tracer.emit('arg_descartado', paso=paso, tool=d.tool_name, arg='usuarios_afectados',
+                            valor=descartado, motivo='el número no aparece en el ticket')
         if any(o['tool'] == d.tool_name and o['args'] == d.tool_args for o in observaciones):
             resultado = {'ok': False, 'error': 'Llamada repetida con los mismos argumentos: usá lo ya observado'}
         else:

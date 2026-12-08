@@ -83,3 +83,27 @@ def test_fuente_no_observada_se_rechaza_y_si_insiste_deriva(mesa):
     out = run_agent(_ticket(mesa), prov, mesa.registry, mesa.skill, 5, tracer)
     assert out['fallback'] and out['propuesta']['accion'] == 'derivar'
     assert [e['event'] for e in tracer.events].count('policy_check_failed') == 2
+
+
+def test_usuarios_afectados_solo_si_el_numero_esta_en_el_ticket(mesa):
+    """TCK-1008 (CLI-001, que tiene 4 usuarios) no dice cuántos usuarios afecta: el 4 se descarta."""
+    llamada = {'action': 'tool_call', 'tool_name': 'clasificar_prioridad',
+               'tool_args': {'descripcion': 'No le llega el email de validación a un usuario nuevo',
+                             'usuarios_afectados': 4}}
+    out = run_agent(mesa.store.get_ticket('TCK-1008'), Guionado([llamada, {'action': 'finish', 'propuesta': PROPUESTA}]),
+                    mesa.registry, mesa.skill, 5, Tracer(None, 't'))
+    obs = out['observaciones'][0]
+    assert 'usuarios_afectados' not in obs['args']
+    assert not any('usuarios afectados' in s for s in obs['resultado']['output']['senales'])
+
+
+def test_usuarios_afectados_del_texto_se_respeta(mesa):
+    """TCK-1001 dice 'ninguno de los 4 usuarios': el 4 se mantiene como señal de alcance."""
+    llamada = {'action': 'tool_call', 'tool_name': 'clasificar_prioridad',
+               'tool_args': {'descripcion': 'Ningún usuario puede cargar facturas, bloquea el cierre',
+                             'usuarios_afectados': 4}}
+    out = run_agent(mesa.store.get_ticket('TCK-1001'), Guionado([llamada, {'action': 'finish', 'propuesta': PROPUESTA}]),
+                    mesa.registry, mesa.skill, 5, Tracer(None, 't'))
+    obs = out['observaciones'][0]
+    assert obs['args']['usuarios_afectados'] == 4
+    assert '4 usuarios afectados' in obs['resultado']['output']['senales']
