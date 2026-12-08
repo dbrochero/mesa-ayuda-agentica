@@ -3,6 +3,13 @@
 Complemento de la sección 6 del [README](../README.md). Describe el grafo, el loop del agente, los contratos,
 el estado y la traza tal como están implementados.
 
+## Capas
+
+`ui/streamlit_app.py` (Streamlit) → `app/api.py` (FastAPI) → `app/service.py` (`MesaAyuda`, única puerta al
+agente) → `app/graph.py` (grafo LangGraph). La consola (`scripts/demo_consola.py`) y la evaluación
+(`evals/evaluar.py`) usan el mismo servicio. Con Docker Compose, la API y la UI son dos contenedores de la
+misma imagen y el estado vive en el volumen `mesa_var`.
+
 ## Grafo
 
 ```mermaid
@@ -19,7 +26,7 @@ flowchart LR
 | `cargar_contexto` | `app/graph.py` | `ticket_id` → `ticket` validado como `Ticket` | Lee SQLite |
 | `agente` | `app/agent.py` | `ticket` → `propuesta`, `observaciones`, `uso`, `fallback` | Solo tools de lectura |
 | `revision` | `app/graph.py` | `propuesta` → `revision` (`RevisionHumana`) | Ninguno antes del `interrupt()`: al reanudar, el nodo se vuelve a ejecutar desde el principio |
-| `ejecutar` | `app/graph.py` | `propuesta` + `revision` → `resultado` | Crea el issue en GitHub (si se aprobó y la acción es `escalar`) y registra la interacción en SQLite |
+| `ejecutar` | `app/graph.py` | `propuesta` + `revision` → `resultado` | Si se aprobó y la acción es `escalar`, crea el issue en GitHub o comenta en el issue abierto que ya cubre el incidente; registra la interacción en SQLite |
 
 El estado del grafo (`EstadoTicket`) se guarda en checkpoints `SqliteSaver` con `thread_id = run_id`. Una
 ejecución que quedó esperando revisión se puede retomar después de reiniciar la aplicación

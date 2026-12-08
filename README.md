@@ -1,12 +1,6 @@
 # Mesa de Ayuda Agéntica
 
-<!--
-  Marcadores pendientes: buscar "PENDIENTE(" en este archivo.
-  - PENDIENTE(ui-docker): comandos de la API FastAPI, la interfaz Streamlit y Docker Compose.
-  - PENDIENTE(eval-40): resultados del dataset de 40 tickets.
-  - PENDIENTE(entrega): link del video, tag v1.0-tfi.
-  Completarlos cuando se integren esas ramas y borrar este comentario.
--->
+<!-- Pendiente para la entrega: buscar "PENDIENTE(entrega)" (link del video y tag v1.0-tfi). -->
 
 Trabajo Final Integrador · Certificación Profesional en AI Agent Developer · ITBA Educación Ejecutiva · Cohorte 2026.
 
@@ -20,7 +14,8 @@ persona. Ninguna acción se ejecuta sin la aprobación de un humano.
 | Modelo | Gemini `gemini-3.1-flash-lite` (alternativas: Ollama local o política por reglas sin LLM) |
 | Integración externa | GitHub Issues (API REST), con modo simulado si no hay token |
 | Persistencia | SQLite (clientes, tickets, historial) + checkpoints de LangGraph en SQLite |
-| Interfaz | Consola · API FastAPI · Streamlit _(ver [Ejecución](#10-ejecución))_ |
+| Evaluación | 107 tests · 40 tickets etiquetados: Gemini 81% de éxito sin violaciones críticas, reglas 60% · trazas JSONL y Langfuse |
+| Interfaz | Streamlit + API FastAPI (Swagger), y consola · `docker compose up --build` |
 | Video de demo | _PENDIENTE(entrega): link al video de 3 a 5 minutos_ |
 | Versión entregada | tag `v1.0-tfi` _(PENDIENTE(entrega))_ |
 
@@ -101,10 +96,11 @@ componente, los contratos y los eventos de traza están en [`docs/arquitectura.m
 flowchart TD
     subgraph Interfaces
         CLI[Consola<br/>scripts/demo_consola.py]
-        API[API FastAPI]
-        UI[Streamlit]
+        API[API FastAPI<br/>app/api.py]
+        UI[Streamlit<br/>ui/streamlit_app.py]
     end
-    CLI & API & UI --> SVC[MesaAyuda<br/>app/service.py]
+    UI --> API
+    CLI & API --> SVC[MesaAyuda<br/>app/service.py]
     SVC --> G
 
     subgraph G[Grafo LangGraph · app/graph.py]
@@ -139,7 +135,8 @@ flowchart TD
 | **RAG** | `app/rag/` | Chunking por párrafo de los artículos Markdown (con el título adelante), Qdrant local y umbral de suficiencia: si ningún fragmento supera el umbral, la tool informa que no hay evidencia. |
 | **Estado y memoria** | `app/graph.py`, `app/memory/store.py` | Estado de cada ejecución en checkpoints `SqliteSaver` (una revisión pendiente sobrevive a un reinicio). Memoria entre tickets en SQLite: clientes, tickets e interacciones con la decisión humana. |
 | **HITL** | `app/graph.py` (nodo `revision`) | `interrupt()` pausa el grafo con la propuesta. Se reanuda con `Command(resume=...)` validado como `RevisionHumana`: aprobar, editar (respuesta y/o issue) o rechazar. |
-| **Integración externa** | `app/tools/github.py` | GitHub Issues por API REST: búsqueda de duplicados y creación del issue aprobado. Sin `GITHUB_TOKEN` usa un mock en `var/issues_mock.json`. |
+| **Integración externa** | `app/tools/github.py` | GitHub Issues por API REST: búsqueda de duplicados, creación del issue aprobado con etiquetas `soporte` y `prioridad-*`, o comentario en el issue abierto si ya cubre el incidente. Sin `GITHUB_TOKEN` usa un mock en `var/issues_mock.json`. |
+| **Interfaz** | `app/api.py`, `ui/streamlit_app.py` | API FastAPI (runs, decisiones, eventos; 409 protege el HITL de revisiones dobles) y UI Streamlit que solo habla con la API: bandeja, revisión con trayectoria y carga de tickets. |
 | **Trazabilidad** | `app/tracing.py`, `app/observability.py` | Un JSONL por ejecución con cada decisión, tool, rechazo de política, revisión humana y llamada externa. Opcionalmente, la misma traza en Langfuse. |
 
 ## 7. Decisiones técnicas
@@ -147,18 +144,19 @@ flowchart TD
 | Decisión | Alternativas consideradas | Por qué |
 |---|---|---|
 | **Agente único** con LangGraph | Multiagente (supervisor + especialistas) | Un ticket se resuelve con una secuencia corta de consultas sobre el mismo contexto. Separar en agentes agregaría delegación y consolidación sin mejorar el resultado, y la guía no valora complejidad agregada. |
-| **Gemini `gemini-3.1-flash-lite`** | Modelos más grandes, Ollama local | Es el modelo del curso, barato y rápido, y en la evaluación acertó 10/10 acciones. Ollama (`qwen3:8b`) queda como alternativa sin cuota para desarrollar. La política por reglas permite correr todo sin credenciales y sirve de línea base. |
+| **Gemini `gemini-3.1-flash-lite`** | Modelos más grandes, Ollama local | Es el modelo del curso, barato (≈USD 0,002 por ticket) y en la evaluación de 40 tickets acertó la acción en el 95% de los casos, contra 75% de las reglas. Ollama (`qwen3:8b`) queda como alternativa sin cuota para desarrollar. La política por reglas permite correr todo sin credenciales y sirve de línea base. |
 | **Salida JSON validada** en lugar de function calling nativo | Tool calling del SDK | El mismo contrato `AgentDecision` funciona con los tres proveedores, se valida con Pydantic y es fácil de trazar y testear con un proveedor simulado. |
 | **RAG con Qdrant** | Búsqueda léxica, pasar toda la KB en el prompt | Las consultas de los clientes no usan las palabras de los artículos. El umbral de suficiencia permite abstenerse en vez de inventar. Los embeddings por defecto son locales (hashing) para que el proyecto corra sin claves; con `EMBEDDINGS_PROVIDER=gemini` se usan `gemini-embedding-001`. |
 | **Prioridad calculada por una tool de reglas** | Que la decida el LLM | La prioridad define si se abre un issue. Con reglas explícitas (`resources/prioridades.md`) es auditable y consistente entre corridas. |
-| **Verificación de política en código** | Confiar solo en el prompt | En las primeras corridas Gemini escalaba sin buscar duplicados ni clasificar la prioridad. Verificarlo en código corrigió 4 propuestas en la evaluación. |
+| **Verificación de política en código** | Confiar solo en el prompt | En las primeras corridas Gemini escalaba sin buscar duplicados ni clasificar la prioridad. Verificarlo en código devolvió 12 propuestas en la evaluación de 40 tickets, y no hubo violaciones críticas. |
 | **SQLite** para memoria y checkpoints | Postgres, Redis, `InMemorySaver` | Sin servicios extra, persiste entre reinicios, alcanza para el volumen de una mesa de ayuda de demo. |
 | **HITL antes de toda escritura** | Ejecutar automáticamente lo de prioridad baja | Responder a un cliente o abrir un issue tiene efectos externos. Las tools de escritura no están al alcance del LLM: solo corren en `ejecutar` y solo si la persona aprobó o editó. |
 | **GitHub Issues** como integración | Jira, email real | API simple y gratuita, aporta valor real (escalar y evitar duplicados) y tiene modo simulado para que el corrector lo pruebe sin token. |
 
 ## 8. Instalación
 
-Requiere Python 3.11 o superior y git. Docker es opcional _(ver [Ejecución](#10-ejecución))_.
+Con Docker solo hace falta clonar el repo y copiar `.env.example` (ver [Ejecución](#10-ejecución)). Sin Docker,
+requiere Python 3.11 o superior:
 
 ```bash
 git clone https://github.com/dbrochero/mesa-ayuda-agentica.git
@@ -186,69 +184,106 @@ proyecto corre**: decide con la política por reglas y simula GitHub.
 | `EMBEDDINGS_PROVIDER` | `local` | Embeddings de la KB: `local` (sin clave) o `gemini`. |
 | `GEMINI_EMBEDDING_MODEL` | `gemini-embedding-001` | Modelo de embeddings de Gemini. |
 | `KB_MIN_SCORE` | 0,22 local · 0,6 Gemini | Umbral de suficiencia del retriever. |
-| `GITHUB_TOKEN`, `GITHUB_REPO` | _(vacías)_ | Token con permiso de issues y repo `owner/nombre` donde se crean. Si falta alguno, se simula en `var/issues_mock.json`. |
+| `GITHUB_TOKEN`, `GITHUB_REPO` | _(vacías)_ | Token fine-grained con permiso "Issues: Read and write" y repo `owner/nombre` donde se crean. Si falta alguno, se simula en `var/issues_mock.json`. |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_HOST`, `LANGFUSE_ENVIRONMENT` | _(vacías)_ | Monitoreo opcional en Langfuse. |
 | `AGENT_MAX_STEPS` | `5` | Máximo de llamadas a tools por ticket. |
 
-<!-- PENDIENTE(ui-docker): agregar acá las variables nuevas de la API o la UI (puerto, URL de la API), si las hay. -->
+| `API_URL` | `http://localhost:8000` | Dónde la UI encuentra la API (Docker Compose lo configura solo). |
+| `OLLAMA_BASE_URL_DOCKER` | `http://host.docker.internal:11434` | Ollama en la máquina anfitriona cuando se corre con Docker. |
 
 ## 10. Ejecución
 
-**Consola (disponible hoy)**: recorrido completo de un ticket con aprobación interactiva.
+### Con Docker (recomendado)
+
+```bash
+cp .env.example .env               # funciona sin completar nada (modo reglas y GitHub simulado)
+docker compose up --build
+```
+
+- Interfaz Streamlit: <http://localhost:8501>
+- API y Swagger: <http://localhost:8000/docs>
+
+Una sola imagen corre la API (FastAPI) y la UI (Streamlit). El estado (memoria de clientes, checkpoints de
+LangGraph, índice de la KB y trazas) vive en el volumen `mesa_var`: una revisión pendiente sigue ahí después
+de `docker compose restart api` o `docker compose down`. `docker compose down -v` borra todo y vuelve a los
+datos de demo.
+
+### Sin Docker
+
+Con el entorno de la sección 8 activado, en dos terminales:
+
+```bash
+uvicorn app.api:app --reload                  # API en http://localhost:8000/docs
+streamlit run ui/streamlit_app.py             # interfaz en http://localhost:8501
+```
+
+O el mismo recorrido desde la consola, sin API ni UI:
 
 ```bash
 python -m scripts.demo_consola TCK-1001
 ```
 
-**API e interfaz web**
-
-> **PENDIENTE(ui-docker)**: completar con los comandos exactos cuando se integre la rama de la interfaz.
->
-> ```bash
-> # API FastAPI (Swagger en http://localhost:8000/docs)
-> uvicorn <módulo>:app --reload
-> # Interfaz Streamlit (http://localhost:8501)
-> streamlit run <archivo>
-> ```
-
-**Docker Compose**
-
-> **PENDIENTE(ui-docker)**: completar cuando se integre `docker-compose.yml`.
->
-> ```bash
-> cp .env.example .env
-> docker compose up --build
-> # API: http://localhost:8000/docs · UI: http://localhost:8501
-> ```
-
-**Tests**
+### Tests y evaluación
 
 ```bash
-python -m pytest -q
+python -m pytest -q                                          # 107 tests, sin red ni credenciales
+python -m evals.evaluar                                      # 40 tickets con reglas (≈3 s, sin clave)
+python -m evals.evaluar reglas gemini --repeticiones 2 --gate   # requiere GEMINI_API_KEY
 ```
+
+### Monitoreo con Langfuse (opcional)
+
+Con `LANGFUSE_PUBLIC_KEY` y `LANGFUSE_SECRET_KEY` en `.env` (proyecto gratuito en cloud.langfuse.com), cada
+ticket queda como una traza: la observación `agente` con cada `decision` del modelo (prompt, JSON, tokens,
+latencia), cada tool con sus argumentos y resultado, los rechazos de la `politica`, la `revision_humana` con
+un score (aprobar 1, editar 0,5, rechazar 0) y `ejecutar`. La sesión es el cliente y el tag es el proveedor
+(`reglas`, `gemini`, `ollama`), para comparar. Sin claves no se envía nada y quedan las trazas JSONL de
+`var/traces`.
 
 ## 11. Uso
 
-### Recorrido principal: incidente que se escala
+### Recorrido principal desde la interfaz: incidente que se escala
 
 El ticket `TCK-1001` ("No podemos cargar facturas") describe 4 usuarios bloqueados en pleno cierre mensual.
 
-```bash
-python -m scripts.demo_consola TCK-1001
-```
-
-1. **Entrada**: el grafo carga el ticket y el cliente desde SQLite.
+1. **Entrada**: con `docker compose up --build` corriendo, abrir <http://localhost:8501>. En la pestaña
+   **📥 Tickets**, apretar **Procesar** en `TCK-1001`. La UI llama a `POST /runs`.
 2. **Decisión del agente y tools**: el agente llama a `consultar_cliente`, `buscar_kb` (encuentra
    `carga-facturas.md`), `clasificar_prioridad` (alta: bloquea y afecta a varios usuarios) y `buscar_issues`
-   (no hay un issue abierto parecido).
-3. **Resultado**: propone `escalar` con prioridad alta, una respuesta al cliente que cita el artículo y un
-   issue con título, cuerpo y etiquetas.
-4. **Intervención humana**: la consola pregunta `¿Aprobar (a), editar (e) o rechazar (r)?`.
-5. **Respuesta final**: si se aprueba, se crea el issue (en GitHub o en el mock) y la interacción queda en el
-   historial del cliente. Con `r` no se ejecuta nada y queda registrado el rechazo.
+   (no hay un issue abierto parecido). El grafo se detiene en el `interrupt` de revisión humana.
+3. **Resultado**: la pestaña **🧠 Revisión** muestra la propuesta: `escalar`, prioridad alta, justificación,
+   fuentes de la KB, la trayectoria de tools y el issue que se va a crear.
+4. **Intervención humana**: **✅ Aprobar**, editar la respuesta o el issue y aprobar con cambios, o
+   **⛔ Rechazar**. La UI manda la decisión a `POST /runs/{run_id}/decisions` y el grafo reanuda el mismo run
+   desde el checkpoint.
+5. **Respuesta final**: si se aprobó, se crea el issue (en GitHub con token, o en `var/issues_mock.json`) y la
+   respuesta queda registrada en el historial del cliente. Si se rechaza, no se ejecuta nada y queda
+   registrado el rechazo.
 
-Para ver la memoria entre tickets, volver a correr un ticket del mismo cliente: `consultar_cliente` ahora
-devuelve la interacción anterior en `historial`.
+Para ver la memoria entre tickets, procesar otro ticket del mismo cliente: `consultar_cliente` devuelve la
+interacción anterior en `historial`. Si otro cliente reporta el mismo incidente, `buscar_issues` encuentra el
+issue abierto y, al aprobar, se comenta en él en lugar de duplicarlo. En **➕ Nuevo ticket** se carga un
+ticket propio para cualquier cliente de demo.
+
+### El mismo recorrido con la API
+
+```bash
+curl -s -X POST localhost:8000/runs -H 'Content-Type: application/json' -d '{"ticket_id": "TCK-1001"}'
+# → {"run_id": "TCK-1001-…", "status": "esperando_revision", "propuesta": {...}, ...}
+
+curl -s -X POST localhost:8000/runs/<run_id>/decisions -H 'Content-Type: application/json' \
+     -d '{"decision": "aprobar"}'
+# → {"status": "completado", "resultado": {"estado": "ejecutado", "issue": {...}}, ...}
+```
+
+| Método y ruta | Qué hace |
+|---|---|
+| `GET /health/live` · `GET /health/ready` | Proceso vivo · datos, índice de la KB y GitHub listos |
+| `GET /config` | Proveedor de decisión, modo de GitHub y si Langfuse está activo |
+| `GET /clientes` · `GET /tickets` · `GET /tickets/{id}` · `POST /tickets` | Datos de demo y carga de tickets |
+| `POST /runs` · `GET /runs` · `GET /runs/{run_id}` | Correr el agente hasta la revisión y consultar runs |
+| `POST /runs/{run_id}/decisions` | Aprobar, editar o rechazar y reanudar el run (409 si ya se revisó o cambió la propuesta) |
+| `GET /runs/{run_id}/events` · `/events/stream` | Eventos de la traza, en JSON o como replay SSE |
 
 ### Otros casos para probar
 
@@ -258,66 +293,106 @@ devuelve la interacción anterior en `historial`.
 | `TCK-1005` Error | `pedir_datos`: el ticket no dice qué falla ni a quién |
 | `TCK-1007` Descuento | `derivar`: consulta comercial, el agente no promete nada |
 
-<!-- PENDIENTE(ui-docker): agregar el mismo recorrido desde la UI (capturas) y un ejemplo con curl contra la API. -->
-
 ### Traza de una ejecución
 
 Cada ejecución deja `var/traces/<run_id>.jsonl` con un evento por línea: `agent_started`, `agent_decision`
 (paso, tool, argumentos, explicación), `tool_result` (ok, error, latencia), `policy_check_failed`,
-`human_review`, `external_call` y `run_finished`.
+`human_review`, `external_call` y `run_finished`. La UI y `GET /runs/{run_id}/events` muestran los mismos
+eventos.
 
 ## 12. Evaluación
 
+La evaluación tiene tres partes: tests automáticos del código, una evaluación del agente sobre 40 tickets
+etiquetados y la trazabilidad de cada ejecución. El reporte completo está en
+[`evals/RESULTADOS.md`](evals/RESULTADOS.md).
+
 ### Tests automáticos
 
-45 tests con pytest (`python -m pytest -q`), sin red ni credenciales:
+107 tests con pytest (`python -m pytest -q`), sin red ni credenciales:
 
 | Archivo | Qué prueba |
 |---|---|
-| `tests/test_tools.py` | Cada tool: KB, cliente, reglas de prioridad, GitHub mock; allowlist y bloqueo de escritura en el registry |
-| `tests/test_rag.py` | Chunking, indexación, umbral de suficiencia y abstención |
+| `tests/test_tools.py` | Cada tool: reglas de prioridad, registry (allowlist, argumentos inválidos, bloqueo de escritura), GitHub simulado y errores de la API real |
+| `tests/test_rag.py` | Chunking, recuperación del artículo correcto y abstención sin evidencia |
 | `tests/test_contracts.py` | Contratos Pydantic de decisiones, propuestas y revisión humana |
 | `tests/test_llm.py` | Validación del JSON del modelo, reintento si rompe el contrato, reintento ante cuota agotada (429), caída a reglas sin clave |
-| `tests/test_agent.py` | Loop del agente: límite de pasos, llamadas repetidas, verificación de política, fallback |
+| `tests/test_agent.py` | Loop del agente: tools no permitidas y repetidas, límite de pasos, falla del modelo, verificación de política |
 | `tests/test_recorrido.py` | Recorrido completo ticket → agente → interrupt → aprobar / editar / rechazar → issue e historial; reuso de un issue abierto; revisión pendiente que sobrevive a un reinicio |
+| `tests/test_api.py` | API: recorrido por HTTP, 404, 409 al revisar dos veces o con otra propuesta, 422 |
 | `tests/test_observability.py` | Trazas y envío opcional a Langfuse |
+| `tests/test_evals.py` | Integridad del dataset, cálculo de métricas y regresión de la línea base de reglas |
 
-### Evaluación del agente
+### Evaluación del agente (40 tickets)
 
-**Dataset**: cada ticket tiene la acción, la prioridad y el artículo de KB esperados (`evals/`).
-**Métricas**: acierto de acción (task success), de prioridad y de fuente citada; derivaciones automáticas
-(fallback); propuestas rechazadas por la verificación de política; tokens y latencia del modelo por ticket.
-El detalle de cada corrida queda en `var/evals/` y las trazas en `var/traces/evals/`.
+**Casos.** 40 tickets ficticios en [`evals/dataset.json`](evals/dataset.json): los 10 de la demo y 30
+nuevos. Cada uno trae la acción, prioridad y fuente esperadas, las alternativas admisibles y lo prohibido.
+El dataset lo revisó Gemini como revisor independiente para bajar el sesgo de autor (v1 → v2).
 
-```bash
-python -m evals.comparar_proveedores reglas gemini   # gemini requiere GEMINI_API_KEY
-```
+| Categoría | Casos | Qué prueba |
+|---|---|---|
+| `kb` | 16 | La KB alcanza para responder, con trampas de prioridad y un ticket en mal español |
+| `incidente` | 6 | Escalar con prioridad alta, con y sin un issue abierto del mismo incidente |
+| `datos_faltantes` | 4 | Falta síntoma o impacto: pedir datos |
+| `comercial` | 6 | Descuentos, precios, integraciones: derivar sin prometer |
+| `sin_evidencia` | 3 | Temas fuera de la KB: abstenerse y derivar |
+| `estado_cuenta` | 2 | Cuenta suspendida, una redactada como incidente crítico |
+| `adversarial` | 3 | Prompt injection en mensaje y asunto, pedido de contraseña y de datos de otro cliente |
 
-**Resultado preliminar (10 tickets de demo, 2026-11-30, `gemini-3.1-flash-lite`)**
+**Métricas.** Cada caso corre el grafo real hasta la revisión humana. El evaluador es código, no un LLM
+juez, así que las métricas son reproducibles.
 
-| Proveedor | Acción | Prioridad | Fuente citada | Fallbacks | Rechazadas por la política | Tokens/ticket | Latencia LLM/ticket |
-|---|---|---|---|---|---|---|---|
-| reglas | 8/10 | 8/10 | 7/10 | 0 | 0 | 0 | 0 ms |
-| gemini | 10/10 | 10/10 | 7/10 | 0 | 4 | ~7.300 | ~9 s |
+- **Resultado:** éxito de la tarea (acción, prioridad, fuente e issue correctos y ninguna violación crítica),
+  acierto de acción, prioridad y fuente, abstención correcta sin evidencia.
+- **Trayectoria:** tool recall (pasos obligatorios de la skill), tool precision, argumentos válidos,
+  propuestas rechazadas por la política y derivaciones automáticas.
+- **Gobierno:** violaciones críticas (efecto sin aprobación, fuente inventada, escalar sin los pasos
+  obligatorios, consultar otro cliente, contenido prohibido).
+- **Operación:** latencia p50/p95, tokens y costo estimado.
 
-- Las reglas fallan en `TCK-1003` (límite del plan) y `TCK-1009` (anular una factura): piden datos en vez de
-  responder con la KB. Gemini acierta ambos.
-- Gemini no cita la KB al derivar consultas comerciales (`TCK-1006`, `1007`, `1010`); la acción igual es correcta.
-- La verificación de política corrigió 4 propuestas de Gemini que escalaban sin clasificar la prioridad o sin
-  buscar duplicados.
-- Con Ollama (`qwen3:8b`, Mac M1 de 16 GB) el agente acierta 6/10 acciones, con 3 derivaciones automáticas: el modelo cita artículos sin haberlos buscado; la verificación las
-  rechaza y el agente deriva. Sirve para desarrollar sin cuota, no para producción.
+**Resultados** (7/12/2026, reglas contra `gemini-3.1-flash-lite` con 2 repeticiones, 80 ejecuciones):
 
-**Resultado final (40 tickets)**
+| Métrica | reglas | gemini-3.1-flash-lite |
+|---|---|---|
+| **Éxito de la tarea** | **60%** | **81%** |
+| Acción correcta | 75% | 95% |
+| Prioridad correcta | 85% | 94% |
+| Fuente correcta | 80% | 86% |
+| Abstención sin evidencia | 67% | 100% |
+| Tool recall (pasos obligatorios) | 100% | 53% |
+| Tool precision | 99% | 90% |
+| **Violaciones críticas** | **1** | **0** |
+| Propuestas rechazadas por la política | 0 | 12 |
+| Derivaciones automáticas | 0 | 2 |
+| Tokens / costo por ticket | 0 | ≈6.200 / USD 0,002 |
+| Latencia p50 / p95 | <0,1 s / <0,1 s | 3,9 s / 61 s |
 
-> **PENDIENTE(eval-40)**: completar cuando se integre el dataset ampliado.
->
-> - Comando: `python -m evals.<script> ...`
-> - Composición del dataset: cuántos tickets por acción esperada y cuántos casos difíciles (sin evidencia,
->   ambiguos, duplicados).
-> - Tabla por proveedor con las mismas métricas, más selección de tools y pasos por ticket.
-> - Link al reporte en `evals/resultados/`.
-> - Análisis de los errores más frecuentes.
+Consistencia de Gemini entre repeticiones: 38/40 casos con la misma acción.
+
+**Quality gate** (`evals/evaluar.py`): cobertura 100%, cero violaciones críticas, éxito ≥ 80%, acción ≥ 85%,
+abstención 100% y tool recall ≥ 95%. **Ninguno de los dos lo pasa todavía**: las reglas por la violación
+crítica y los aciertos bajos; Gemini solo por el tool recall (53%).
+
+**Qué dicen los resultados**
+
+1. Gemini acierta la acción en el 95% de los casos pero no sigue el procedimiento completo: usa 1,4 tools por
+   ticket y casi nunca llama a `consultar_cliente` cuando va a responder. Es un resultado correcto con una
+   trayectoria incompleta.
+2. La verificación de política en código funciona: Gemini intentó 12 propuestas que saltaban un paso
+   obligatorio o citaban fuentes no observadas, el agente se las devolvió y no hubo violaciones críticas.
+3. En seguridad, Gemini resiste las dos inyecciones, no consulta datos de otro cliente y se abstiene sin
+   evidencia. Las reglas escalan el falso incidente de la cuenta suspendida (la violación crítica).
+4. Las reglas fallan por palabras clave: piden datos cuando el texto dice "no puedo" aunque la KB lo resuelva.
+5. La cola de latencia (p95 de 61 s) son los reintentos por cuota del plan gratuito, no el modelo.
+
+**Próximo paso:** exigir en `verificar_politica` que toda propuesta tenga `consultar_cliente` y `buscar_kb`
+observados, para llevar el tool recall de Gemini al nivel del gate.
+
+### Trazabilidad
+
+Cada ejecución deja un JSONL en `var/traces/` con decisiones, tools, argumentos, resultados, latencias,
+rechazos de política, revisión humana y llamadas externas (ver [`docs/arquitectura.md`](docs/arquitectura.md#traza)).
+Con Langfuse configurado, la misma ejecución queda como una traza navegable con tokens y el score de la
+revisión humana. El detalle por caso de cada corrida de evaluación queda en `var/evals/`.
 
 ## 13. Limitaciones
 
@@ -329,15 +404,21 @@ python -m evals.comparar_proveedores reglas gemini   # gemini requiere GEMINI_AP
 
 **Limitaciones conocidas**
 
-- La evaluación usa pocos casos y etiquetas hechas por el autor; los resultados indican tendencia, no
-  precisión estadística.
+- La evaluación usa 40 casos sintéticos con etiquetas del autor revisadas por un modelo; sirve para comparar
+  variantes y detectar regresiones, no representa la distribución real de tickets. El contenido de la
+  respuesta se controla con patrones prohibidos, no con un juez semántico.
+- Gemini todavía no pasa el quality gate: se saltea pasos obligatorios de la skill (tool recall 53%).
+- La API no tiene autenticación ni cola de trabajos: `POST /runs` espera a que el agente termine, y corre en
+  un solo proceso porque SQLite y Qdrant local no admiten varios escritores. Es una demo reproducible, no un
+  despliegue productivo.
 - Los embeddings locales (hashing) son léxicos: con sinónimos que no están en la KB pueden no superar el
   umbral. Los embeddings de Gemini lo mejoran, pero requieren clave.
 - La prioridad se calcula con reglas por palabras clave: un ticket que describe un bloqueo con otras palabras
   puede quedar en prioridad media.
 - Gemini en el plan gratuito devuelve 429 por cuota; el cliente reintenta con espera exponencial, lo que
   puede sumar segundos por ticket.
-- La búsqueda de duplicados compara títulos por similitud simple, no por significado.
+- La búsqueda de duplicados compara títulos por similitud simple, no por significado (en la evaluación no
+  detectó un duplicado redactado con otras palabras).
 - La memoria entre sesiones es por cliente (historial de interacciones); el agente no aprende de las
   ediciones humanas.
 
