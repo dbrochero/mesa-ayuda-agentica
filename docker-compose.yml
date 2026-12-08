@@ -1,0 +1,41 @@
+# docker compose up --build   →   UI http://localhost:8501 · API http://localhost:8000/docs
+services:
+  api:
+    build: .
+    image: mesa-ayuda-agentica
+    env_file:
+      - path: .env
+        required: false          # sin .env corre en modo reglas y GitHub simulado
+    environment:
+      # Ollama corriendo en la máquina anfitriona (opcional, LLM_PROVIDER=ollama)
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL_DOCKER:-http://host.docker.internal:11434}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - mesa_var:/app/var        # checkpoints, memoria, índice y trazas sobreviven a los reinicios
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/ready')"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    restart: unless-stopped
+
+  ui:
+    image: mesa-ayuda-agentica
+    command: ["streamlit", "run", "ui/streamlit_app.py", "--server.address=0.0.0.0", "--server.port=8501",
+              "--server.headless=true", "--browser.gatherUsageStats=false"]
+    environment:
+      API_URL: http://api:8000   # dentro de la red de Compose la API se llama "api", no localhost
+      API_PUBLIC_URL: http://localhost:8000   # para los links que abre el navegador
+    ports:
+      - "127.0.0.1:8501:8501"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  mesa_var:
