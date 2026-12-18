@@ -14,7 +14,7 @@ persona. Ninguna acción se ejecuta sin la aprobación de un humano.
 | Persistencia | SQLite (clientes, tickets, historial) + checkpoints de LangGraph en SQLite |
 | Evaluación | 117 tests · 40 tickets etiquetados: Gemini 86% de éxito, 99% de los pasos obligatorios, sin violaciones críticas, pasa el quality gate (reglas 60%) · trazas JSONL y Langfuse |
 | Interfaz | Streamlit + API FastAPI (Swagger), y consola · `docker compose up --build` |
-| Versión entregada | tag `v1.0-tfi` |
+| Versión entregada | tag `v2.0-tfi` |
 
 ## Índice
 
