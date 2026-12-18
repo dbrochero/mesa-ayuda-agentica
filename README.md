@@ -1,6 +1,6 @@
 # Mesa de Ayuda Agéntica
 
-Trabajo Final Integrador · Certificación Profesional en AI Agent Developer · ITBA Educación Ejecutiva · Cohorte 2026.
+Trabajo Final Integrador · Certificación Profesional en AI Agent Developer · ITBA Educación Ejecutiva.
 
 Agente de soporte de primer nivel para un portal de facturación electrónica. Ante cada ticket decide si
 responder con la base de conocimiento, pedir datos, escalar un incidente a GitHub Issues o derivar a una
