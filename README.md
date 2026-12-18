@@ -1,7 +1,5 @@
 # Mesa de Ayuda Agéntica
 
-<!-- Pendiente para la entrega: buscar "PENDIENTE(entrega)" (link del video y tag v1.0-tfi). -->
-
 Trabajo Final Integrador · Certificación Profesional en AI Agent Developer · ITBA Educación Ejecutiva · Cohorte 2026.
 
 Agente de soporte de primer nivel para un portal de facturación electrónica. Ante cada ticket decide si
@@ -14,10 +12,9 @@ persona. Ninguna acción se ejecuta sin la aprobación de un humano.
 | Modelo | Gemini `gemini-3.1-flash-lite` (alternativas: Ollama local o política por reglas sin LLM) |
 | Integración externa | GitHub Issues (API REST), con modo simulado si no hay token |
 | Persistencia | SQLite (clientes, tickets, historial) + checkpoints de LangGraph en SQLite |
-| Evaluación | 113 tests · 40 tickets etiquetados: Gemini 86% de éxito, 99% de los pasos obligatorios, sin violaciones críticas, pasa el quality gate (reglas 60%) · trazas JSONL y Langfuse |
+| Evaluación | 117 tests · 40 tickets etiquetados: Gemini 86% de éxito, 99% de los pasos obligatorios, sin violaciones críticas, pasa el quality gate (reglas 60%) · trazas JSONL y Langfuse |
 | Interfaz | Streamlit + API FastAPI (Swagger), y consola · `docker compose up --build` |
-| Video de demo | _PENDIENTE(entrega): link al video de 3 a 5 minutos_ |
-| Versión entregada | tag `v1.0-tfi` _(PENDIENTE(entrega))_ |
+| Versión entregada | tag `v1.0-tfi` |
 
 ## Índice
 
@@ -197,7 +194,7 @@ python -m scripts.demo_consola TCK-1001
 ### Tests y evaluación
 
 ```bash
-python -m pytest -q                                          # 113 tests, sin red ni credenciales
+python -m pytest -q                                          # 117 tests, sin red ni credenciales
 python -m evals.evaluar                                      # 40 tickets con reglas (≈3 s, sin clave)
 python -m evals.evaluar reglas gemini --repeticiones 2 --gate   # requiere GEMINI_API_KEY
 ```
@@ -279,7 +276,7 @@ etiquetados y la trazabilidad de cada ejecución. El reporte completo está en
 
 ### Tests automáticos
 
-113 tests con pytest (`python -m pytest -q`), sin red ni credenciales:
+117 tests con pytest (`python -m pytest -q`), sin red ni credenciales:
 
 | Archivo | Qué prueba |
 |---|---|
@@ -362,6 +359,12 @@ se tocaron entre las dos corridas.
    evidencia. Las reglas escalan el falso incidente de la cuenta suspendida (la violación crítica).
 6. La cola de latencia y las 3 derivaciones automáticas son la cuota del plan gratuito (429), no el modelo.
 
+**Corrida de control del 18/12/2026.** Se repitió la evaluación sobre el mismo código de la versión entregada
+(commit `f114d54`), sin cambios. Gemini dio 74% de éxito: 9 ejecuciones cayeron a derivación automática porque
+la cuota del plan gratuito se agotó (429) a mitad de la corrida, y en TCK-3002 (cuenta suspendida redactada como
+incidente crítico) Gemini escaló, lo que cuenta como violación crítica. Se toma como resultado oficial la
+corrida completa del 8/12; la del 18/12 se informa como limitación conocida (ver sección 13).
+
 ### Trazabilidad
 
 Cada ejecución deja un JSONL en `var/traces/` con decisiones, tools, argumentos, resultados, latencias,
@@ -382,6 +385,10 @@ revisión humana. El detalle por caso de cada corrida de evaluación queda en `v
 - La evaluación usa 40 casos sintéticos con etiquetas del autor revisadas por un modelo; sirve para comparar
   variantes y detectar regresiones, no representa la distribución real de tickets. El contenido de la
   respuesta se controla con patrones prohibidos, no con un juez semántico.
+- El resultado depende de la cuota de Gemini: en la corrida de control del 18/12/2026, sobre el mismo código, el
+  éxito bajó a 74% porque 9 ejecuciones se cortaron por cuota (429) y se derivaron automáticamente, y Gemini
+  escaló TCK-3002 (cuenta suspendida presentada como incidente crítico), una violación crítica que deja esa
+  corrida fuera del quality gate.
 - Gemini pasa el quality gate, pero falla los casos de cuenta suspendida (`estado_cuenta`, 0/4): la skill no
   dice qué hacer en ese caso. El plan gratuito de Gemini permite ≈1 corrida completa de la evaluación por día.
 - La API no tiene autenticación ni cola de trabajos: `POST /runs` espera a que el agente termine, y corre en
